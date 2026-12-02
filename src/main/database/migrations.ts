@@ -264,6 +264,94 @@ const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    id: '008_work_date_and_optional_revision_reason',
+    up: (database) => {
+      database.exec(`
+        ALTER TABLE optical_jobs ADD COLUMN work_date TEXT CHECK (
+          work_date IS NULL OR (
+            work_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+            AND date(work_date, '+0 days') IS work_date
+          )
+        );
+
+        -- Copy the parent and child together so foreign_keys can remain ON.
+        CREATE TABLE prescription_revisions_008 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          prescription_id INTEGER NOT NULL,
+          revision_number INTEGER NOT NULL CHECK (revision_number > 0),
+          reason TEXT CHECK (reason IS NULL OR length(trim(reason)) > 0),
+          prescription_date TEXT NOT NULL CHECK (
+            prescription_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND
+            date(prescription_date) = prescription_date
+          ),
+          prescriber_name TEXT,
+          notes TEXT,
+          corrected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          addition_od INTEGER,
+          addition_oi INTEGER,
+          UNIQUE (prescription_id, revision_number),
+          FOREIGN KEY (prescription_id) REFERENCES prescriptions(id) ON UPDATE RESTRICT ON DELETE RESTRICT
+        ) STRICT;
+
+        CREATE TABLE prescription_revision_values_008 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          revision_id INTEGER NOT NULL,
+          distance TEXT NOT NULL CHECK (distance IN ('FAR', 'NEAR')),
+          eye TEXT NOT NULL CHECK (eye IN ('OD', 'OI')),
+          sphere INTEGER,
+          cylinder INTEGER,
+          axis INTEGER CHECK (axis IS NULL OR axis BETWEEN 0 AND 180),
+          dip INTEGER,
+          height INTEGER,
+          UNIQUE (revision_id, distance, eye),
+          FOREIGN KEY (revision_id) REFERENCES prescription_revisions_008(id)
+            ON UPDATE RESTRICT ON DELETE RESTRICT
+        ) STRICT;
+
+        INSERT INTO prescription_revisions_008 (
+          id, prescription_id, revision_number, reason, prescription_date, prescriber_name,
+          notes, corrected_at, addition_od, addition_oi
+        )
+        SELECT id, prescription_id, revision_number, reason, prescription_date, prescriber_name,
+          notes, corrected_at, addition_od, addition_oi FROM prescription_revisions;
+
+        INSERT INTO prescription_revision_values_008 (
+          id, revision_id, distance, eye, sphere, cylinder, axis, dip, height
+        )
+        SELECT id, revision_id, distance, eye, sphere, cylinder, axis, dip, height
+          FROM prescription_revision_values;
+
+        -- Preserve the sequence high-water mark, even if a higher ID was deleted.
+        INSERT INTO sqlite_sequence (name, seq)
+        SELECT old.name || '_008', old.seq
+          FROM sqlite_sequence old
+         WHERE old.name IN ('prescription_revisions', 'prescription_revision_values')
+           AND NOT EXISTS (SELECT 1 FROM sqlite_sequence new WHERE new.name = old.name || '_008');
+        UPDATE sqlite_sequence SET seq = max(seq, coalesce(
+          (SELECT old.seq FROM sqlite_sequence old WHERE old.name || '_008' = sqlite_sequence.name),
+          seq
+        ))
+        WHERE name IN ('prescription_revisions_008', 'prescription_revision_values_008');
+
+        DROP TABLE prescription_revision_values;
+        DROP TABLE prescription_revisions;
+        ALTER TABLE prescription_revisions_008 RENAME TO prescription_revisions;
+        ALTER TABLE prescription_revision_values_008 RENAME TO prescription_revision_values;
+
+        CREATE INDEX prescription_revisions_prescription_index
+          ON prescription_revisions(prescription_id, revision_number DESC);
+        CREATE INDEX prescription_revision_values_revision_index
+          ON prescription_revision_values(revision_id);
+      `);
+      if (
+        database.pragma('foreign_key_check(prescription_revision_values)') instanceof Array &&
+        (database.pragma('foreign_key_check(prescription_revision_values)') as unknown[]).length > 0
+      ) {
+        throw new Error('La migración de revisiones no conservó sus claves foráneas.');
+      }
+    },
+  },
 ];
 
 interface AppliedMigrationRow {

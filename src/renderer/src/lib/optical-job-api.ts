@@ -1,5 +1,6 @@
 import type { OpticalJobIpcError, OpticalJobIpcResult } from '../../../shared/ipc-contracts';
 import type { ColorType, FrameCondition, FrameMaterial } from '../../../shared/database-models';
+import { formatPrescriptionDate } from './prescription-api';
 
 export class OpticalJobRequestError extends Error {
   public constructor(public readonly detail: OpticalJobIpcError) {
@@ -13,16 +14,19 @@ export function unwrapOpticalJobResult<T>(result: OpticalJobIpcResult<T>): T {
   return result.data;
 }
 
-const timestampFormatter = new Intl.DateTimeFormat('es-AR', {
+const workDateInputFormatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/Argentina/Cordoba',
   day: '2-digit',
   month: '2-digit',
   year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
 });
 
-export function formatJobTimestamp(value: string): string {
-  return timestampFormatter.format(new Date(value));
+export function todayInArgentina(now = new Date()): string {
+  return workDateInputFormatter.format(now);
+}
+
+export function formatWorkDate(value: string | null): string {
+  return value ? formatPrescriptionDate(value) : 'Sin informar';
 }
 
 export function frameConditionLabel(value: FrameCondition | null): string {

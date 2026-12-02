@@ -26,6 +26,7 @@ describe('contratos IPC', () => {
       prescriptionsRevisions: 'prescriptions:revisions',
       opticalFilesList: 'optical-files:list',
       opticalFilesUpdate: 'optical-files:update',
+      opticalFilesCreate: 'optical-files:create',
       opticalJobsList: 'optical-jobs:list',
       opticalJobsListByClient: 'optical-jobs:list-by-client',
       opticalJobsListByPrescription: 'optical-jobs:list-by-prescription',

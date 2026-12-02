@@ -94,12 +94,13 @@ export class QueryRepository {
         `SELECT j.id, j.client_id, c.first_name, c.last_name, j.job_number, j.product
          FROM optical_jobs j
          JOIN clients c ON c.id = j.client_id
+         LEFT JOIN prescriptions p ON p.id = j.prescription_id
          WHERE fold_text(
            c.first_name || ' ' || c.last_name || ' ' || c.last_name || ' ' || c.first_name || ' ' ||
            coalesce(c.document_number, '') || ' ' || coalesce(c.phone, '') || ' ' ||
            coalesce(j.job_number, '') || ' ' || coalesce(j.product, '')
          ) LIKE @query ESCAPE '\\'
-         ORDER BY j.created_at DESC, j.id DESC
+         ORDER BY coalesce(j.work_date, p.prescription_date) DESC, j.id DESC
          LIMIT @limit`,
       )
       .all(parameters) as OpticalJobRow[];

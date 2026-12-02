@@ -66,6 +66,134 @@ function FieldError({ id, message }: { id: string; message?: string }): React.JS
   ) : null;
 }
 
+export function ClientFields({
+  values,
+  errors,
+  updateValue,
+  autoFocus = false,
+  showBirthDate = true,
+  notesLabel = 'Observaciones',
+}: {
+  values: CreateClientInput;
+  errors: FormErrors;
+  updateValue: (field: keyof FormValues, value: string) => void;
+  autoFocus?: boolean;
+  showBirthDate?: boolean;
+  notesLabel?: string;
+}): React.JSX.Element {
+  return (
+    <div className="grid grid-cols-1 gap-x-5 gap-y-5 md:grid-cols-2">
+      <label className="text-sm font-semibold text-slate-800">
+        Nombre{' '}
+        <span className="text-red-700" aria-hidden="true">
+          *
+        </span>
+        <span className="sr-only">(obligatorio)</span>
+        <input
+          autoFocus={autoFocus}
+          required
+          value={values.firstName ?? ''}
+          onChange={(event) => updateValue('firstName', event.target.value)}
+          maxLength={CLIENT_FIELD_LIMITS.firstName}
+          aria-invalid={Boolean(errors.firstName)}
+          aria-describedby={errors.firstName ? 'firstName-error' : undefined}
+          className={inputClassName}
+        />
+        <FieldError id="firstName-error" message={errors.firstName} />
+      </label>
+
+      <label className="text-sm font-semibold text-slate-800">
+        Apellido{' '}
+        <span className="text-red-700" aria-hidden="true">
+          *
+        </span>
+        <span className="sr-only">(obligatorio)</span>
+        <input
+          required
+          value={values.lastName ?? ''}
+          onChange={(event) => updateValue('lastName', event.target.value)}
+          maxLength={CLIENT_FIELD_LIMITS.lastName}
+          aria-invalid={Boolean(errors.lastName)}
+          aria-describedby={errors.lastName ? 'lastName-error' : undefined}
+          className={inputClassName}
+        />
+        <FieldError id="lastName-error" message={errors.lastName} />
+      </label>
+
+      <label className="text-sm font-semibold text-slate-800">
+        DNI <span className="font-normal text-slate-500">(opcional)</span>
+        <input
+          inputMode="numeric"
+          value={values.documentNumber ?? ''}
+          onChange={(event) => updateValue('documentNumber', event.target.value)}
+          maxLength={30}
+          aria-invalid={Boolean(errors.documentNumber)}
+          aria-describedby={errors.documentNumber ? 'documentNumber-error' : undefined}
+          className={inputClassName}
+        />
+        <FieldError id="documentNumber-error" message={errors.documentNumber} />
+      </label>
+
+      <label className="text-sm font-semibold text-slate-800">
+        Teléfono <span className="font-normal text-slate-500">(opcional)</span>
+        <input
+          type="tel"
+          value={values.phone ?? ''}
+          onChange={(event) => updateValue('phone', event.target.value)}
+          maxLength={CLIENT_FIELD_LIMITS.phone}
+          aria-invalid={Boolean(errors.phone)}
+          aria-describedby={errors.phone ? 'phone-error' : undefined}
+          className={inputClassName}
+        />
+        <FieldError id="phone-error" message={errors.phone} />
+      </label>
+
+      <label className="text-sm font-semibold text-slate-800 md:col-span-2">
+        Dirección <span className="font-normal text-slate-500">(opcional)</span>
+        <input
+          value={values.address ?? ''}
+          onChange={(event) => updateValue('address', event.target.value)}
+          maxLength={CLIENT_FIELD_LIMITS.address}
+          aria-invalid={Boolean(errors.address)}
+          aria-describedby={errors.address ? 'address-error' : undefined}
+          className={inputClassName}
+        />
+        <FieldError id="address-error" message={errors.address} />
+      </label>
+
+      {showBirthDate && (
+        <label className="text-sm font-semibold text-slate-800">
+          Fecha de nacimiento <span className="font-normal text-slate-500">(opcional)</span>
+          <input
+            type="date"
+            max={new Date().toISOString().slice(0, 10)}
+            value={values.birthDate ?? ''}
+            onChange={(event) => updateValue('birthDate', event.target.value)}
+            aria-invalid={Boolean(errors.birthDate)}
+            aria-describedby={errors.birthDate ? 'birthDate-error' : undefined}
+            className={inputClassName}
+          />
+          <FieldError id="birthDate-error" message={errors.birthDate} />
+        </label>
+      )}
+
+      <label className="text-sm font-semibold text-slate-800 md:col-span-2">
+        {notesLabel} <span className="font-normal text-slate-500">(opcional)</span>
+        <textarea
+          rows={4}
+          value={values.notes ?? ''}
+          onChange={(event) => updateValue('notes', event.target.value)}
+          maxLength={CLIENT_FIELD_LIMITS.notes}
+          aria-invalid={Boolean(errors.notes)}
+          aria-describedby={errors.notes ? 'notes-error' : undefined}
+          className={`${inputClassName} resize-y py-2.5`}
+        />
+        <FieldError id="notes-error" message={errors.notes} />
+      </label>
+    </div>
+  );
+}
+
 export function ClientForm({
   initialClient,
   submitLabel,
@@ -133,113 +261,7 @@ export function ClientForm({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-x-5 gap-y-5 md:grid-cols-2">
-          <label className="text-sm font-semibold text-slate-800">
-            Nombre{' '}
-            <span className="text-red-700" aria-hidden="true">
-              *
-            </span>
-            <span className="sr-only">(obligatorio)</span>
-            <input
-              autoFocus
-              required
-              value={values.firstName}
-              onChange={(event) => updateValue('firstName', event.target.value)}
-              maxLength={CLIENT_FIELD_LIMITS.firstName}
-              aria-invalid={Boolean(errors.firstName)}
-              aria-describedby={errors.firstName ? 'firstName-error' : undefined}
-              className={inputClassName}
-            />
-            <FieldError id="firstName-error" message={errors.firstName} />
-          </label>
-
-          <label className="text-sm font-semibold text-slate-800">
-            Apellido{' '}
-            <span className="text-red-700" aria-hidden="true">
-              *
-            </span>
-            <span className="sr-only">(obligatorio)</span>
-            <input
-              required
-              value={values.lastName}
-              onChange={(event) => updateValue('lastName', event.target.value)}
-              maxLength={CLIENT_FIELD_LIMITS.lastName}
-              aria-invalid={Boolean(errors.lastName)}
-              aria-describedby={errors.lastName ? 'lastName-error' : undefined}
-              className={inputClassName}
-            />
-            <FieldError id="lastName-error" message={errors.lastName} />
-          </label>
-
-          <label className="text-sm font-semibold text-slate-800">
-            DNI <span className="font-normal text-slate-500">(opcional)</span>
-            <input
-              inputMode="numeric"
-              value={values.documentNumber}
-              onChange={(event) => updateValue('documentNumber', event.target.value)}
-              maxLength={30}
-              aria-invalid={Boolean(errors.documentNumber)}
-              aria-describedby={errors.documentNumber ? 'documentNumber-error' : undefined}
-              className={inputClassName}
-            />
-            <FieldError id="documentNumber-error" message={errors.documentNumber} />
-          </label>
-
-          <label className="text-sm font-semibold text-slate-800">
-            Teléfono <span className="font-normal text-slate-500">(opcional)</span>
-            <input
-              type="tel"
-              value={values.phone}
-              onChange={(event) => updateValue('phone', event.target.value)}
-              maxLength={CLIENT_FIELD_LIMITS.phone}
-              aria-invalid={Boolean(errors.phone)}
-              aria-describedby={errors.phone ? 'phone-error' : undefined}
-              className={inputClassName}
-            />
-            <FieldError id="phone-error" message={errors.phone} />
-          </label>
-
-          <label className="text-sm font-semibold text-slate-800 md:col-span-2">
-            Dirección <span className="font-normal text-slate-500">(opcional)</span>
-            <input
-              value={values.address}
-              onChange={(event) => updateValue('address', event.target.value)}
-              maxLength={CLIENT_FIELD_LIMITS.address}
-              aria-invalid={Boolean(errors.address)}
-              aria-describedby={errors.address ? 'address-error' : undefined}
-              className={inputClassName}
-            />
-            <FieldError id="address-error" message={errors.address} />
-          </label>
-
-          <label className="text-sm font-semibold text-slate-800">
-            Fecha de nacimiento <span className="font-normal text-slate-500">(opcional)</span>
-            <input
-              type="date"
-              max={new Date().toISOString().slice(0, 10)}
-              value={values.birthDate}
-              onChange={(event) => updateValue('birthDate', event.target.value)}
-              aria-invalid={Boolean(errors.birthDate)}
-              aria-describedby={errors.birthDate ? 'birthDate-error' : undefined}
-              className={inputClassName}
-            />
-            <FieldError id="birthDate-error" message={errors.birthDate} />
-          </label>
-
-          <label className="text-sm font-semibold text-slate-800 md:col-span-2">
-            Observaciones <span className="font-normal text-slate-500">(opcional)</span>
-            <textarea
-              rows={4}
-              value={values.notes}
-              onChange={(event) => updateValue('notes', event.target.value)}
-              maxLength={CLIENT_FIELD_LIMITS.notes}
-              aria-invalid={Boolean(errors.notes)}
-              aria-describedby={errors.notes ? 'notes-error' : undefined}
-              className={`${inputClassName} resize-y py-2.5`}
-            />
-            <FieldError id="notes-error" message={errors.notes} />
-          </label>
-        </div>
+        <ClientFields values={values} errors={errors} updateValue={updateValue} autoFocus />
 
         <p className="mt-5 text-xs text-slate-500">* Campos obligatorios</p>
         <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">

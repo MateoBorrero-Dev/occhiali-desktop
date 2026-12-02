@@ -1,6 +1,9 @@
 import type { DecimalValue, Eye, PrescriptionDistance } from '../../../../shared/database-models';
-import type { DisplayPrescriptionValue } from '../../lib/prescription-api';
-import { formatOpticalDecimal } from '../../lib/prescription-api';
+import {
+  formatDip,
+  formatOpticalDecimal,
+  type DisplayPrescriptionValue,
+} from '../../lib/prescription-api';
 
 interface PrescriptionValuesTableProps {
   values: readonly DisplayPrescriptionValue[];
@@ -87,7 +90,7 @@ export function PrescriptionValuesTable({
                           {value?.axis == null ? '—' : `${value.axis}°`}
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums">
-                          {formatOpticalDecimal(value?.dip ?? null)}
+                          {formatDip(value?.dip ?? null)}
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums">
                           {formatOpticalDecimal(value?.height ?? null)}

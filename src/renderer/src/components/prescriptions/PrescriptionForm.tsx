@@ -16,7 +16,7 @@ import {
   PrescriptionValidationError,
 } from '../../../../shared/prescription-validation';
 import { unwrapClientResult } from '../../lib/client-api';
-import { PrescriptionRequestError } from '../../lib/prescription-api';
+import { formatDip, PrescriptionRequestError } from '../../lib/prescription-api';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 
@@ -83,7 +83,7 @@ function makeRows(prescription?: Prescription): OpticalRow[] {
       sphere: value?.sphere ?? '',
       cylinder: value?.cylinder ?? '',
       axis: value?.axis?.toString() ?? '',
-      dip: value?.dip ?? '',
+      dip: formatDip(value?.dip ?? null),
       height: value?.height ?? '',
     };
   });
@@ -446,7 +446,13 @@ export function PrescriptionForm({
                                       id={`value-${index}-${field}`}
                                       inputMode={field === 'axis' ? 'numeric' : 'decimal'}
                                       className={`${inputClassName} min-w-24 px-2 tabular-nums`}
-                                      placeholder={field === 'axis' ? '0–180' : '0,00'}
+                                      placeholder={
+                                        field === 'axis'
+                                          ? '0–180'
+                                          : field === 'dip'
+                                            ? undefined
+                                            : '0,00'
+                                      }
                                       value={row[field]}
                                       onChange={(event) =>
                                         updateRow(index, field, event.target.value)
@@ -507,10 +513,7 @@ export function PrescriptionForm({
 
         {correction && (
           <label className="mt-5 block text-sm font-semibold text-slate-800">
-            Motivo de la corrección{' '}
-            <span className="text-red-700" aria-hidden="true">
-              *
-            </span>
+            Motivo de la corrección <span className="font-normal text-slate-600">(opcional)</span>
             <textarea
               rows={3}
               className={`${inputClassName} mt-1.5 resize-y py-2.5`}

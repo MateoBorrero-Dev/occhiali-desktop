@@ -269,6 +269,15 @@ export function parseIntegratedPrescriptionInput(
   };
 }
 
+export function parseIntegratedPrescriptionDetails(value: unknown, requireOpticalData: boolean) {
+  const record = asRecord(value);
+  assertOnlyKeys(
+    record,
+    CREATE_KEYS.filter((key) => key !== 'clientId'),
+  );
+  return parsePrescriptionCore(record, requireOpticalData);
+}
+
 export function parseCorrectPrescriptionInput(
   value: unknown,
   requireOpticalData = true,
@@ -276,13 +285,13 @@ export function parseCorrectPrescriptionInput(
   const record = asRecord(value);
   assertOnlyKeys(record, CORRECTION_KEYS);
   const reasonValue = record.reason;
-  if (typeof reasonValue !== 'string' || !reasonValue.trim()) {
+  if (reasonValue != null && typeof reasonValue !== 'string') {
     throw new PrescriptionValidationError([
-      { field: 'reason', message: 'Indicá el motivo de la corrección.' },
+      { field: 'reason', message: 'El motivo de la corrección no es válido.' },
     ]);
   }
-  const reason = reasonValue.trim();
-  if (reason.length > PRESCRIPTION_FIELD_LIMITS.reason) {
+  const reason = reasonValue?.trim() || null;
+  if (reason && reason.length > PRESCRIPTION_FIELD_LIMITS.reason) {
     throw new PrescriptionValidationError([
       {
         field: 'reason',

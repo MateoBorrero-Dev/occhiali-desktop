@@ -46,6 +46,13 @@ export function formatOpticalDecimal(value: string | null): string {
   return `${sign}${numeric.toFixed(2).replace('.', ',')}`;
 }
 
+export function formatDip(value: string | null): string {
+  if (value === null) return '';
+  const [integer = '', fraction = ''] = value.split('.');
+  const decimals = fraction.replace(/0+$/, '');
+  return decimals ? `${integer},${decimals}` : integer;
+}
+
 export function distanceLabel(distance: PrescriptionDistance): string {
   return distance === 'FAR' ? 'Lejos' : 'Cerca';
 }

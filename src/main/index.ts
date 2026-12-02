@@ -8,13 +8,13 @@ import { BackupService } from './backup/backup-service';
 import { recoverInterruptedRestore } from './backup/restore-recovery';
 import { BackupCredentialStore } from './backup/backup-credential-store';
 import { BackupScheduler } from './backup/backup-scheduler';
+import { acquireWindowsProfileLock } from './profile-lock';
 
-const isDevelopment = process.env.ELECTRON_RENDERER_URL !== undefined;
+const developmentRendererUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
 const useMinimumQaWindow = process.env.OPTICA_QA_WINDOW_SIZE === 'minimum';
 let applicationDatabase: ApplicationDatabase | null = null;
 let backupService: BackupService | null = null;
 let backupScheduler: BackupScheduler | null = null;
-let qaConfigurationError: unknown = null;
 let waitingToQuit = false;
 let quitAfterCriticalOperation = false;
 
@@ -24,15 +24,9 @@ function windowIconPath(): string {
     : join(__dirname, '../../resources/branding/occhiali-windows.ico');
 }
 
-try {
-  configureUserDataPath();
-} catch (error: unknown) {
-  qaConfigurationError = error;
-}
-
 function contentSecurityPolicy(): string {
-  const connectSource = isDevelopment ? "'self' ws: http://localhost:*" : "'self'";
-  const scriptSource = isDevelopment ? "'self' 'unsafe-inline'" : "'self'";
+  const connectSource = developmentRendererUrl ? "'self' ws: http://localhost:*" : "'self'";
+  const scriptSource = developmentRendererUrl ? "'self' 'unsafe-inline'" : "'self'";
 
   return [
     "default-src 'self'",
@@ -93,8 +87,8 @@ function createMainWindow(): BrowserWindow {
     console.error(`No se pudo cargar la interfaz (${code}): ${description}`);
   });
 
-  if (isDevelopment && process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+  if (developmentRendererUrl) {
+    void mainWindow.loadURL(developmentRendererUrl);
   } else {
     void mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
   }
@@ -102,53 +96,51 @@ function createMainWindow(): BrowserWindow {
   return mainWindow;
 }
 
-app
-  .whenReady()
-  .then(() => {
-    if (qaConfigurationError) {
-      throw new Error('La ruta aislada de QA no es válida.', { cause: qaConfigurationError });
-    }
-
-    const databasePath = getDatabaseFilePath();
-    recoverInterruptedRestore(databasePath);
-    applicationDatabase = ApplicationDatabase.open(databasePath);
-    const securityManager = new SecurityManager(join(app.getPath('userData'), 'security.json'));
-    backupService = new BackupService(
-      join(app.getPath('userData'), 'backup-settings.json'),
-      app.getVersion(),
-    );
-    const backupCredentials = new BackupCredentialStore(
-      join(app.getPath('userData'), 'backup-credential.json'),
-      safeStorage,
-    );
-    backupService.setProtectedCredentialState(backupCredentials.state());
-    backupScheduler = new BackupScheduler(backupService, backupCredentials, applicationDatabase);
-    configureSecurity();
-    registerIpcHandlers(
-      applicationDatabase,
-      securityManager,
-      backupService,
-      databasePath,
-      backupCredentials,
-      () => backupScheduler!.refreshCredentialAndCheck('CONFIGURATION'),
-    );
-    createMainWindow();
-    backupScheduler.start();
-    powerMonitor.on('resume', () => void backupScheduler?.checkNow('RESUME'));
-
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        createMainWindow();
-      }
-    });
-  })
-  .catch(() => {
-    dialog.showErrorBox(
-      'No se pudo iniciar la aplicación',
-      'No fue posible abrir el almacenamiento local. Cerrá la aplicación y volvé a intentarlo.',
-    );
+async function startApplication(): Promise<void> {
+  const profile = configureUserDataPath();
+  const hasProfileLock =
+    process.platform === 'win32'
+      ? await acquireWindowsProfileLock(profile)
+      : app.requestSingleInstanceLock();
+  if (!hasProfileLock) {
     app.quit();
+    return;
+  }
+
+  await app.whenReady();
+  const databasePath = getDatabaseFilePath();
+  recoverInterruptedRestore(databasePath);
+  applicationDatabase = ApplicationDatabase.open(databasePath);
+  const securityManager = new SecurityManager(join(app.getPath('userData'), 'security.json'));
+  backupService = new BackupService(
+    join(app.getPath('userData'), 'backup-settings.json'),
+    app.getVersion(),
+  );
+  const backupCredentials = new BackupCredentialStore(
+    join(app.getPath('userData'), 'backup-credential.json'),
+    safeStorage,
+  );
+  backupService.setProtectedCredentialState(backupCredentials.state());
+  backupScheduler = new BackupScheduler(backupService, backupCredentials, applicationDatabase);
+  configureSecurity();
+  registerIpcHandlers(
+    applicationDatabase,
+    securityManager,
+    backupService,
+    databasePath,
+    backupCredentials,
+    () => backupScheduler!.refreshCredentialAndCheck('CONFIGURATION'),
+  );
+  createMainWindow();
+  backupScheduler.start();
+  powerMonitor.on('resume', () => void backupScheduler?.checkNow('RESUME'));
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    }
   });
+}
 
 app.on('before-quit', (event) => {
   backupScheduler?.stop();
@@ -171,4 +163,13 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+void startApplication().catch(async () => {
+  await app.whenReady();
+  dialog.showErrorBox(
+    'No se pudo iniciar la aplicación',
+    'No fue posible abrir el almacenamiento local. Cerrá la aplicación y volvé a intentarlo.',
+  );
+  app.quit();
 });

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/src/app/App';
+import { PrescriptionValuesTable } from '../../src/renderer/src/components/prescriptions/PrescriptionValuesTable';
 import type {
   Client,
   CreatePrescriptionBundleInput,
@@ -61,6 +62,7 @@ const PRESCRIPTION: Prescription = {
 };
 
 const OPTICAL_JOB: OpticalJob = {
+  workDate: null,
   id: 21,
   clientId: CLIENT.id,
   prescriptionId: PRESCRIPTION.id,
@@ -497,7 +499,9 @@ describe('módulo de recetas', () => {
     expect(screen.queryByLabelText(/Nombre del producto/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('Tratamientos (opcional)')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Tratamientos' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toEqual([
+      screen.getByRole('checkbox', { name: 'Incluir receta y graduaciones' }),
+    ]);
     expect(screen.queryByText('Pulido de bordes')).not.toBeInTheDocument();
     expect(api.treatments.list).not.toHaveBeenCalled();
     const productSection = screen
@@ -755,6 +759,29 @@ describe('módulo de recetas', () => {
     );
   });
 
+  it.each([
+    ['30.00', '30'],
+    ['30.50', '30,5'],
+    ['30.25', '30,25'],
+    ['0.00', '0'],
+    [null, ''],
+    ['-30.50', '-30,5'],
+  ])(
+    'muestra el DIP %s con su precisión y conserva el formato de los demás campos',
+    (dip, shown) => {
+      render(
+        <PrescriptionValuesTable values={[{ ...PRESCRIPTION.values[0]!, dip, height: '18.00' }]} />,
+      );
+      const table = screen.getByRole('table', { name: 'Graduaciones ópticas: lejos' });
+      const row = within(table).getByRole('rowheader', { name: 'OD' }).closest('tr')!;
+      expect(
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      ).toEqual(['+1,25', '-0,50', '90°', shown, '+18,00']);
+    },
+  );
+
   it('muestra detalle con cero, signos, campos ausentes y correcciones', async () => {
     window.location.hash = '#/recetas/11';
     const api = installApi();
@@ -780,7 +807,7 @@ describe('módulo de recetas', () => {
               sphere: '0.00',
               cylinder: null,
               axis: 180,
-              dip: null,
+              dip: '-30.50',
               height: null,
             },
           ],
@@ -793,6 +820,7 @@ describe('módulo de recetas', () => {
         items: [
           {
             id: 91,
+            effectiveWorkDate: '2026-03-04',
             clientId: 7,
             clientFirstName: 'Laura',
             clientLastName: 'Ficticia',
@@ -823,6 +851,8 @@ describe('módulo de recetas', () => {
     expect(screen.getAllByRole('heading', { name: 'Cerca' }).length).toBeGreaterThan(0);
     expect(screen.getByText(/Revisión 1/)).toBeInTheDocument();
     expect(screen.getByText(/Error de carga/)).toBeInTheDocument();
+    expect(screen.getByText('-30,5')).toBeInTheDocument();
+    expect(screen.queryByText('Última actualización')).not.toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Ver ficha/ })).toHaveAttribute(
       'href',
       '#/fichas/trabajo/91',
@@ -834,38 +864,53 @@ describe('módulo de recetas', () => {
     );
   });
 
-  it('corrige con motivo obligatorio y conserva el ID', async () => {
-    window.location.hash = '#/recetas/11/corregir';
-    const api = installApi();
-    const user = userEvent.setup();
-    render(<App />);
-    expect(await screen.findByLabelText('Observaciones (opcional)')).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: 'Guardar corrección' }));
-    expect(screen.getByText('Indicá el motivo de la corrección.')).toBeInTheDocument();
-    expect(screen.queryByLabelText('ADD OD')).not.toBeInTheDocument();
-    await user.clear(screen.getByLabelText('ESF lejos OD'));
-    await user.type(screen.getByLabelText('ESF lejos OD'), '-2,25');
-    await user.type(screen.getByLabelText(/Motivo de la corrección/), 'Error de transcripción');
-    await user.click(screen.getByRole('button', { name: 'Guardar corrección' }));
-    expect(api.prescriptions.correct).toHaveBeenCalledWith(11, expect.any(Object));
-    const [, correction] = api.prescriptions.correct.mock.calls[0] as unknown as [
-      number,
-      CorrectPrescriptionInput,
-    ];
-    expect(correction).toMatchObject({
-      reason: 'Error de transcripción',
-      additionOd: '1.50',
-    });
-    expect(correction.values).toContainEqual(
-      expect.objectContaining({ distance: 'FAR', eye: 'OD', sphere: '-2.25' }),
-    );
-    await waitFor(() => expect(window.location.hash).toBe('#/fichas/receta/11'));
-  });
+  it.each([
+    ['Error de transcripción', 'Error de transcripción'],
+    ['', null],
+  ])(
+    'corrige graduación con motivo opcional %j y conserva el ID',
+    async (enteredReason, reason) => {
+      window.location.hash = '#/recetas/11/corregir';
+      const api = installApi();
+      api.prescriptions.get.mockResolvedValue(
+        prescriptionSuccess({
+          ...PRESCRIPTION,
+          values: [{ ...PRESCRIPTION.values[0]!, dip: '-30.50' }],
+        }),
+      );
+      const user = userEvent.setup();
+      render(<App />);
+      expect(await screen.findByLabelText('Observaciones (opcional)')).toBeInTheDocument();
+      expect(screen.getByLabelText('DIP lejos OD')).toHaveValue('-30,5');
+      expect(screen.getByLabelText('DIP lejos OI')).toHaveValue('');
+      expect(screen.queryByLabelText('ADD OD')).not.toBeInTheDocument();
+      await user.clear(screen.getByLabelText('ESF lejos OD'));
+      await user.type(screen.getByLabelText('ESF lejos OD'), '-2,25');
+      const reasonField = screen.getByLabelText(/Motivo de la corrección/);
+      expect(reasonField).not.toBeRequired();
+      if (enteredReason) await user.type(reasonField, enteredReason);
+      await user.click(screen.getByRole('button', { name: 'Guardar corrección' }));
+      expect(api.prescriptions.correct).toHaveBeenCalledWith(11, expect.any(Object));
+      const [, correction] = api.prescriptions.correct.mock.calls[0] as unknown as [
+        number,
+        CorrectPrescriptionInput,
+      ];
+      expect(correction).toMatchObject({
+        reason,
+        additionOd: '1.50',
+      });
+      expect(correction.values).toContainEqual(
+        expect.objectContaining({ distance: 'FAR', eye: 'OD', sphere: '-2.25', dip: '-30.50' }),
+      );
+      await waitFor(() => expect(window.location.hash).toBe('#/fichas/receta/11'));
+    },
+  );
 
   it('permite elegir la ficha desde el detalle de una graduación compartida', async () => {
     window.location.hash = '#/fichas/receta/11';
     const api = installApi();
     const sharedJob = {
+      effectiveWorkDate: '2026-03-04',
       id: 91,
       clientId: 7,
       clientFirstName: 'Laura',
@@ -908,6 +953,7 @@ describe('módulo de recetas', () => {
         items: [
           {
             id: 91,
+            effectiveWorkDate: '2026-03-04',
             clientId: 7,
             clientFirstName: 'Laura',
             clientLastName: 'Ficticia',
@@ -934,6 +980,7 @@ describe('módulo de recetas', () => {
     const api = installApi();
     const sharedJob = {
       id: 91,
+      effectiveWorkDate: '2026-03-04',
       clientId: 7,
       clientFirstName: 'Laura',
       clientLastName: 'Ficticia',

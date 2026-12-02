@@ -18,8 +18,7 @@ import { Button } from '../components/ui/Button';
 import { buttonStyles } from '../components/ui/buttonStyles';
 import { Card } from '../components/ui/Card';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { unwrapOpticalJobResult } from '../lib/optical-job-api';
-import { formatPrescriptionDate } from '../lib/prescription-api';
+import { formatWorkDate, unwrapOpticalJobResult } from '../lib/optical-job-api';
 
 const PAGE_SIZE = 25;
 const MAX_SAFE_PAGE = Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE) + 1;
@@ -250,9 +249,7 @@ export function OpticalFilesPage(): React.JSX.Element {
                       <td className="px-4 py-4 font-semibold text-slate-800">
                         {item.clientLastName}, {item.clientFirstName}
                       </td>
-                      <td className="px-4 py-4 text-slate-700">
-                        {formatPrescriptionDate(item.fileDate)}
-                      </td>
+                      <td className="px-4 py-4 text-slate-700">{formatWorkDate(item.fileDate)}</td>
                       <td className="px-4 py-4 text-slate-700">{item.product ?? '—'}</td>
                       <td className="px-4 py-4">
                         <span className="inline-flex min-h-8 items-center rounded-full border border-teal-200 bg-teal-50 px-3 text-sm font-bold text-teal-900">

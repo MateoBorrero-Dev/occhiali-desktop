@@ -188,12 +188,6 @@ export function PrescriptionDetailPage(): React.JSX.Element {
               {formatPrescriptionTimestamp(prescription.createdAt)}
             </dd>
           </div>
-          <div>
-            <dt className="text-xs font-bold uppercase text-slate-500">Última actualización</dt>
-            <dd className="mt-1.5 text-sm font-semibold">
-              {formatPrescriptionTimestamp(prescription.updatedAt)}
-            </dd>
-          </div>
         </dl>
         <div className="mt-6">
           <h2 className="mb-3 text-base font-bold">Graduaciones actuales</h2>
@@ -245,7 +239,8 @@ export function PrescriptionDetailPage(): React.JSX.Element {
               <details key={revision.id} className="rounded-lg border border-slate-200 p-4">
                 <summary className="cursor-pointer font-semibold text-slate-900">
                   Revisión {revision.revisionNumber} ·{' '}
-                  {formatPrescriptionTimestamp(revision.correctedAt)} · {revision.reason}
+                  {formatPrescriptionTimestamp(revision.correctedAt)}
+                  {revision.reason && ` · ${revision.reason}`}
                 </summary>
                 <div className="mt-4">
                   <p className="mb-3 text-sm text-slate-600">

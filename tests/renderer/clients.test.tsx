@@ -130,8 +130,11 @@ describe('módulo de clientes', () => {
     render(<App />);
 
     expect(await screen.findByText('Prueba, Ana')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Registro' })).toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'Abrir ficha de Ana Prueba' }));
     expect(await screen.findByRole('heading', { name: 'Ana Prueba' })).toBeInTheDocument();
+    expect(screen.getByText('Fecha de registro')).toBeInTheDocument();
+    expect(screen.queryByText('Última actualización')).not.toBeInTheDocument();
     expect(api.get).toHaveBeenCalledWith(1);
   });
 
@@ -210,6 +213,7 @@ describe('módulo de clientes', () => {
     render(<App />);
 
     await fillRequiredFields(user);
+    expect(screen.getByLabelText(/Fecha de nacimiento/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Guardar cliente' }));
     expect(await screen.findByText('Cliente registrado correctamente.')).toBeInTheDocument();
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ documentNumber: null }));
@@ -276,6 +280,7 @@ describe('módulo de clientes', () => {
     render(<App />);
 
     const phone = await screen.findByLabelText(/Teléfono/);
+    expect(screen.getByLabelText(/Fecha de nacimiento/)).toHaveValue(CLIENT.birthDate);
     await user.clear(phone);
     await user.type(phone, '11 9999 0000');
     await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));

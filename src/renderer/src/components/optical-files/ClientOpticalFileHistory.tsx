@@ -6,8 +6,7 @@ import type {
   OpticalFileListPage,
   OpticalFileSummary,
 } from '../../../../shared/database-models';
-import { formatPrescriptionDate } from '../../lib/prescription-api';
-import { unwrapOpticalJobResult } from '../../lib/optical-job-api';
+import { formatWorkDate, unwrapOpticalJobResult } from '../../lib/optical-job-api';
 import { EmptyState } from '../common/EmptyState';
 import { Button } from '../ui/Button';
 import { buttonStyles } from '../ui/buttonStyles';
@@ -131,7 +130,7 @@ export function ClientOpticalFileHistory({ client }: { client: Client }): React.
                 {state.page.items.map((item) => (
                   <tr key={`${item.kind}:${item.recordId}`} className="hover:bg-slate-50/80">
                     <td className="px-5 py-4 font-semibold text-slate-950">
-                      {formatPrescriptionDate(item.fileDate)}
+                      {formatWorkDate(item.fileDate)}
                     </td>
                     <td className="px-4 py-4 font-semibold">
                       {item.jobNumber ?? (item.kind === 'JOB' ? `#${item.jobId}` : 'Histórica')}

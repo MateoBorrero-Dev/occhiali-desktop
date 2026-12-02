@@ -15,7 +15,7 @@ import {
   parseUpdateOpticalJobInput,
 } from '../../../../shared/optical-job-validation';
 import { unwrapClientResult } from '../../lib/client-api';
-import { OpticalJobRequestError } from '../../lib/optical-job-api';
+import { OpticalJobRequestError, todayInArgentina } from '../../lib/optical-job-api';
 import { formatPrescriptionDate, unwrapPrescriptionResult } from '../../lib/prescription-api';
 import { Button } from '../ui/Button';
 import { buttonStyles } from '../ui/buttonStyles';
@@ -33,6 +33,7 @@ interface OpticalJobFormProps {
 interface FormValues {
   clientId: string;
   prescriptionId: string;
+  workDate: string;
   jobNumber: string;
   product: string;
   lens: string;
@@ -56,6 +57,7 @@ function initialValues(client?: Client, job?: OpticalJob): FormValues {
   return {
     clientId: String(client?.id ?? job?.clientId ?? ''),
     prescriptionId: job?.prescriptionId?.toString() ?? '',
+    workDate: job ? (job.workDate ?? '') : todayInArgentina(),
     jobNumber: job?.jobNumber ?? '',
     product: job?.product ?? '',
     lens: job?.lens ?? '',
@@ -209,8 +211,14 @@ export function OpticalJobForm({
     event.preventDefault();
     if (submittingRef.current) return;
     try {
+      if (!editing && !values.workDate) {
+        throw new OpticalJobValidationError([
+          { field: 'workDate', message: 'Ingresá la fecha de trabajo.' },
+        ]);
+      }
       const core = {
         prescriptionId: values.prescriptionId ? Number(values.prescriptionId) : null,
+        workDate: values.workDate || null,
         jobNumber: values.jobNumber,
         product: values.product,
         lens: values.lens,
@@ -359,6 +367,18 @@ export function OpticalJobForm({
                 <option value="Lentes de contacto" />
               </datalist>
               <FieldError message={errors.product} />
+            </label>
+            <label className="text-sm font-semibold text-slate-800">
+              Fecha de trabajo {!editing && <span className="text-red-700">*</span>}
+              <input
+                type="date"
+                className={inputClassName}
+                value={values.workDate}
+                required={!editing}
+                onChange={(event) => update('workDate', event.target.value)}
+                aria-invalid={Boolean(errors.workDate)}
+              />
+              <FieldError message={errors.workDate} />
             </label>
             <label className="text-sm font-semibold text-slate-800">
               Número de ficha <span className="font-normal text-slate-500">(opcional)</span>

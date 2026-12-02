@@ -173,11 +173,18 @@ describe('Fase 5: persistencia de recetas y trazabilidad', () => {
     const recipe = context.database.prescriptions.createWithValues({
       clientId: client.id,
       prescriptionDate: '2026-03-01',
-      values: FOUR_PRESCRIPTION_VALUES,
+      values: [
+        { distance: 'FAR', eye: 'OD', dip: '30' },
+        { distance: 'FAR', eye: 'OI', dip: '30,5' },
+        { distance: 'NEAR', eye: 'OD', dip: '0' },
+        { distance: 'NEAR', eye: 'OI', dip: '-30,25' },
+      ],
     });
     context.database.close();
     context.database = ApplicationDatabase.open(context.filePath);
-    expect(context.database.prescriptions.getById(recipe.id)?.values).toHaveLength(4);
+    const reopened = context.database.prescriptions.getById(recipe.id);
+    expect(reopened).toEqual(recipe);
+    expect(reopened?.values.map(({ dip }) => dip)).toEqual(['30.00', '30.50', '0.00', '-30.25']);
   });
 
   it('corrige con el mismo ID y conserva una instantánea anterior', () => {
@@ -200,7 +207,10 @@ describe('Fase 5: persistencia de recetas y trazabilidad', () => {
       prescriptionDate: '2026-03-02',
       notes: 'Actual',
       values: [{ sphere: '2.25' }],
+      createdAt: recipe.createdAt,
     });
+    expect(corrected.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(context.database.prescriptions.getById(recipe.id)?.updatedAt).toBe(corrected.updatedAt);
     expect(revisions).toMatchObject([
       {
         revisionNumber: 1,
@@ -210,6 +220,7 @@ describe('Fase 5: persistencia de recetas y trazabilidad', () => {
         values: [{ sphere: '-1.25' }],
       },
     ]);
+    expect(revisions[0]?.correctedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   it('registra revisiones consecutivas y devuelve la más nueva primero', () => {

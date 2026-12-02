@@ -33,6 +33,7 @@ const CLIENT: Client = {
   updatedAt: '2026-10-01T10:00:00.000Z',
 };
 const JOB: OpticalJob = {
+  workDate: null,
   id: 2,
   clientId: 1,
   prescriptionId: null,

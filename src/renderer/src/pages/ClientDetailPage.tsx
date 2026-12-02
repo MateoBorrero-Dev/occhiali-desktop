@@ -206,7 +206,6 @@ export function ClientDetailPage(): React.JSX.Element {
             <DetailItem label="Dirección" value={displayValue(client.address)} />
             <DetailItem label="Fecha de nacimiento" value={formatCalendarDate(client.birthDate)} />
             <DetailItem label="Fecha de registro" value={formatTimestamp(client.createdAt)} />
-            <DetailItem label="Última actualización" value={formatTimestamp(client.updatedAt)} />
             <div className="md:col-span-2">
               <DetailItem label="Observaciones" value={displayValue(client.notes)} />
             </div>

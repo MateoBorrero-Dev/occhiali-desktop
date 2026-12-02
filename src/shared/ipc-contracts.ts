@@ -8,6 +8,9 @@ import type {
   CreatePrescriptionBundleInput,
   CreatePrescriptionBundleResult,
   CreateOpticalJobInput,
+  CreateOpticalFileInput,
+  CreateOpticalFileResult,
+  OpticalFileClientMatch,
   OpticalJob,
   OpticalJobListPage,
   OpticalJobListRequest,
@@ -61,6 +64,7 @@ export const IPC_CHANNELS = {
   opticalJobsList: 'optical-jobs:list',
   opticalFilesList: 'optical-files:list',
   opticalFilesUpdate: 'optical-files:update',
+  opticalFilesCreate: 'optical-files:create',
   opticalJobsListByClient: 'optical-jobs:list-by-client',
   opticalJobsListByPrescription: 'optical-jobs:list-by-prescription',
   opticalJobsGet: 'optical-jobs:get',
@@ -127,6 +131,8 @@ export type PrescriptionIpcErrorCode =
   | 'CLIENT_NOT_FOUND'
   | 'ARCHIVED_CLIENT'
   | 'DUPLICATE_JOB_NUMBER'
+  | 'DUPLICATE_DOCUMENT'
+  | 'POSSIBLE_DUPLICATE_CLIENT'
   | 'TREATMENT_NOT_FOUND'
   | 'LINKED_JOB_REQUIRES_UNIFIED_EDIT'
   | 'CONFLICT'
@@ -136,6 +142,7 @@ export interface PrescriptionIpcError {
   code: PrescriptionIpcErrorCode;
   message: string;
   fields?: Record<string, string>;
+  clientMatches?: OpticalFileClientMatch[];
 }
 
 export type PrescriptionIpcResult<T> =
@@ -151,6 +158,9 @@ export interface PrescriptionApi {
   createIntegrated: (
     input: CreatePrescriptionBundleInput,
   ) => Promise<PrescriptionIpcResult<CreatePrescriptionBundleResult>>;
+  createFile: (
+    input: CreateOpticalFileInput,
+  ) => Promise<PrescriptionIpcResult<CreateOpticalFileResult>>;
   correct: (
     id: number,
     input: CorrectPrescriptionInput,

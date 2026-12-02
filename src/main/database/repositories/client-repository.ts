@@ -9,9 +9,11 @@ import type {
   ClientListPage,
   ClientListRequest,
   CreateClientInput,
+  OpticalFileClientMatch,
   UpdateClientInput,
 } from '../../../shared/database-models';
-import { escapedLike } from '../search';
+import { escapedLike, foldSearchText, phoneDigits } from '../search';
+import { OPTICAL_FILE_CLIENT_MATCH_LIMIT } from '../../../shared/prescription-job-validation';
 
 interface ClientRow {
   id: number;
@@ -127,6 +129,39 @@ export class ClientRepository {
     const row = this.database.prepare('SELECT * FROM clients WHERE id = ?').get(id) as
       ClientRow | undefined;
     return row ? mapClient(row) : null;
+  }
+
+  public assertDocumentAvailable(documentNumber: string | null | undefined): void {
+    if (
+      documentNumber &&
+      this.database.prepare('SELECT 1 FROM clients WHERE document_number = ?').get(documentNumber)
+    ) {
+      throw new DuplicateClientDocumentError();
+    }
+  }
+
+  public findOpticalFileMatches(input: CreateClientInput): OpticalFileClientMatch[] {
+    const phone = phoneDigits(input.phone);
+    const rows = this.database
+      .prepare(
+        `SELECT id, first_name, last_name, phone, is_archived FROM clients
+       WHERE (fold_text(first_name) = @firstName AND fold_text(last_name) = @lastName)
+          OR (@phone <> '' AND phone_digits(phone) = @phone)
+       ORDER BY is_archived, id LIMIT @limit`,
+      )
+      .all({
+        firstName: foldSearchText(input.firstName),
+        lastName: foldSearchText(input.lastName),
+        phone: phone.length >= 7 ? phone : '',
+        limit: OPTICAL_FILE_CLIENT_MATCH_LIMIT,
+      }) as Pick<ClientRow, 'id' | 'first_name' | 'last_name' | 'phone' | 'is_archived'>[];
+    return rows.map((row) => ({
+      id: row.id,
+      firstName: row.first_name,
+      lastName: row.last_name,
+      phone: row.phone,
+      isArchived: row.is_archived === 1,
+    }));
   }
 
   public list(options: { includeArchived?: boolean } = {}): Client[] {

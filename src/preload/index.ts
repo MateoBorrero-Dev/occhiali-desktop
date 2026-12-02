@@ -31,6 +31,7 @@ const prescriptionMethods: PrescriptionApi = {
   create: (input) => ipcRenderer.invoke(IPC_CHANNELS.prescriptionsCreate, input),
   createIntegrated: (input) =>
     ipcRenderer.invoke(IPC_CHANNELS.prescriptionsCreateIntegrated, input),
+  createFile: (input) => ipcRenderer.invoke(IPC_CHANNELS.opticalFilesCreate, input),
   correct: (id, input) => ipcRenderer.invoke(IPC_CHANNELS.prescriptionsCorrect, id, input),
   revisions: (id) => ipcRenderer.invoke(IPC_CHANNELS.prescriptionsRevisions, id),
 };

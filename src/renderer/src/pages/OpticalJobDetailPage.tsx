@@ -26,7 +26,7 @@ import { PrescriptionValuesTable } from '../components/prescriptions/Prescriptio
 import { unwrapClientResult } from '../lib/client-api';
 import {
   colorTypeLabel,
-  formatJobTimestamp,
+  formatWorkDate,
   frameConditionLabel,
   frameMaterialLabel,
   OpticalJobRequestError,
@@ -201,8 +201,10 @@ export function OpticalJobDetailPage(): React.JSX.Element {
               {job.brand && <Detail label="Marca" value={job.brand} />}
               {job.productColor && <Detail label="Color" value={job.productColor} />}
               {job.colorType && <Detail label="Coloración" value={colorTypeLabel(job.colorType)} />}
-              <Detail label="Fecha de creación" value={formatJobTimestamp(job.createdAt)} />
-              <Detail label="Última modificación" value={formatJobTimestamp(job.updatedAt)} />
+              <Detail
+                label="Fecha de trabajo"
+                value={formatWorkDate(job.workDate ?? prescription?.prescriptionDate ?? null)}
+              />
             </dl>
           </section>
           <section
@@ -314,7 +316,8 @@ export function OpticalJobDetailPage(): React.JSX.Element {
                 <details key={revision.id} className="rounded-xl border border-slate-200 p-4">
                   <summary className="cursor-pointer text-base font-semibold text-slate-900">
                     Revisión {revision.revisionNumber} ·{' '}
-                    {formatPrescriptionTimestamp(revision.correctedAt)} · {revision.reason}
+                    {formatPrescriptionTimestamp(revision.correctedAt)}
+                    {revision.reason && ` · ${revision.reason}`}
                   </summary>
                   <div className="mt-4">
                     <PrescriptionValuesTable

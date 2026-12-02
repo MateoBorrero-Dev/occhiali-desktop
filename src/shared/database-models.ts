@@ -108,7 +108,7 @@ export interface CorrectPrescriptionInput {
   additionOi?: DecimalValue | null;
   notes?: string | null;
   values: CreatePrescriptionValueInput[];
-  reason: string;
+  reason?: string | null;
 }
 
 export interface PrescriptionSummary {
@@ -160,7 +160,7 @@ export interface PrescriptionRevision {
   id: number;
   prescriptionId: number;
   revisionNumber: number;
-  reason: string;
+  reason: string | null;
   prescriptionDate: CalendarDate;
   prescriberName: string | null;
   additionOd: DecimalValue | null;
@@ -178,6 +178,7 @@ export interface OpticalJob {
   id: number;
   clientId: number;
   prescriptionId: number | null;
+  workDate: CalendarDate | null;
   jobNumber: string | null;
   product: string | null;
   lens: string | null;
@@ -197,6 +198,7 @@ export interface OpticalJob {
 export interface CreateOpticalJobInput {
   clientId: number;
   prescriptionId?: number | null;
+  workDate?: CalendarDate | null;
   jobNumber?: string | null;
   product?: string | null;
   lens?: string | null;
@@ -227,6 +229,24 @@ export interface CreatePrescriptionBundleResult {
   opticalJob: OpticalJob | null;
 }
 
+export type OpticalFileClientMatch = Pick<
+  Client,
+  'id' | 'firstName' | 'lastName' | 'phone' | 'isArchived'
+>;
+
+export interface CreateOpticalFileInput {
+  client:
+    | { kind: 'existing'; id: number }
+    | { kind: 'new'; input: CreateClientInput; confirmedMatchIds?: number[] };
+  prescription: Omit<CreatePrescriptionInput, 'clientId'> | null;
+  opticalJob: CreateIntegratedOpticalJobInput;
+}
+
+export interface CreateOpticalFileResult {
+  prescription: Prescription | null;
+  opticalJob: OpticalJob;
+}
+
 export interface UpdateOpticalFileInput {
   opticalJob: UpdateOpticalJobInput;
   prescription: CorrectPrescriptionInput | null;
@@ -241,6 +261,7 @@ export interface UpdateOpticalFileResult {
 
 export interface UpdateOpticalJobInput {
   prescriptionId?: number | null;
+  workDate?: CalendarDate | null;
   jobNumber?: string | null;
   product?: string | null;
   lens?: string | null;
@@ -262,6 +283,7 @@ export interface OpticalJobSummary {
   clientFirstName: string;
   clientLastName: string;
   prescriptionId: number | null;
+  effectiveWorkDate: CalendarDate | null;
   jobNumber: string | null;
   product: string | null;
   frameModel: string | null;
@@ -304,7 +326,7 @@ export interface OpticalFileSummary {
   clientId: number;
   clientFirstName: string;
   clientLastName: string;
-  fileDate: CalendarDate;
+  fileDate: CalendarDate | null;
   jobNumber: string | null;
   product: string | null;
   createdAt: IsoTimestamp;

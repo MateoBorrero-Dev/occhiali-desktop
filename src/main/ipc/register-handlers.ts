@@ -70,6 +70,9 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.prescriptionsCreateIntegrated, (_event, ...args: unknown[]) =>
     authorized(() => prescriptions.createIntegrated(...args)),
   );
+  ipcMain.handle(IPC_CHANNELS.opticalFilesCreate, (_event, ...args: unknown[]) =>
+    authorized(() => prescriptions.createFile(...args)),
+  );
   ipcMain.handle(IPC_CHANNELS.prescriptionsCorrect, (_event, ...args: unknown[]) =>
     authorized(() => prescriptions.correct(...args)),
   );

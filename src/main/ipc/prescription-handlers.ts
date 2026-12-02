@@ -7,7 +7,13 @@ import {
   parsePrescriptionsByClientRequest,
   PrescriptionValidationError,
 } from '../../shared/prescription-validation';
-import { parseCreatePrescriptionBundleInput } from '../../shared/prescription-job-validation';
+import {
+  parseCreateOpticalFileInput,
+  parseCreatePrescriptionBundleInput,
+} from '../../shared/prescription-job-validation';
+import { ClientValidationError } from '../../shared/client-validation';
+import { DuplicateClientDocumentError } from '../database/repositories/client-repository';
+import { PossibleDuplicateOpticalFileClientError } from '../database/services/prescription-job-service';
 import {
   ArchivedClientPrescriptionError,
   LinkedPrescriptionCorrectionError,
@@ -22,6 +28,7 @@ import type { PrescriptionIpcError, PrescriptionIpcResult } from '../../shared/i
 import type {
   Prescription,
   CreatePrescriptionBundleResult,
+  CreateOpticalFileResult,
   PrescriptionListPage,
   PrescriptionRevision,
 } from '../../shared/database-models';
@@ -32,6 +39,7 @@ export interface PrescriptionIpcHandlers {
   get: (...args: unknown[]) => PrescriptionIpcResult<Prescription>;
   create: (...args: unknown[]) => PrescriptionIpcResult<Prescription>;
   createIntegrated: (...args: unknown[]) => PrescriptionIpcResult<CreatePrescriptionBundleResult>;
+  createFile: (...args: unknown[]) => PrescriptionIpcResult<CreateOpticalFileResult>;
   correct: (...args: unknown[]) => PrescriptionIpcResult<Prescription>;
   revisions: (...args: unknown[]) => PrescriptionIpcResult<PrescriptionRevision[]>;
 }
@@ -46,6 +54,32 @@ function isPersistenceConflict(error: unknown): boolean {
 }
 
 function prescriptionError(error: unknown): PrescriptionIpcError {
+  if (error instanceof ClientValidationError) {
+    return {
+      code: 'VALIDATION',
+      message: 'Revisá los datos del cliente.',
+      fields: Object.fromEntries(
+        error.issues.map(({ field, message }) => [`newClient.${field}`, message]),
+      ),
+    };
+  }
+  if (error instanceof DuplicateClientDocumentError) {
+    return {
+      code: 'DUPLICATE_DOCUMENT',
+      message: error.message,
+      fields: {
+        'newClient.documentNumber':
+          'Ya existe un cliente con ese DNI. Buscalo como cliente existente.',
+      },
+    };
+  }
+  if (error instanceof PossibleDuplicateOpticalFileClientError) {
+    return {
+      code: 'POSSIBLE_DUPLICATE_CLIENT',
+      message: error.message,
+      clientMatches: error.matches,
+    };
+  }
   if (error instanceof PrescriptionValidationError) {
     return {
       code: 'VALIDATION',
@@ -131,6 +165,11 @@ export function createPrescriptionIpcHandlers(
       perform(() => {
         assertArgumentCount(IPC_CHANNELS.prescriptionsCreateIntegrated, args, 1);
         return database.prescriptionJobs.create(parseCreatePrescriptionBundleInput(args[0]));
+      }),
+    createFile: (...args) =>
+      perform(() => {
+        assertArgumentCount(IPC_CHANNELS.opticalFilesCreate, args, 1);
+        return database.prescriptionJobs.createFile(parseCreateOpticalFileInput(args[0]));
       }),
     correct: (...args) =>
       perform(() => {

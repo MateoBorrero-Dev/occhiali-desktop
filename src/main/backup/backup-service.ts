@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt as nodeScrypt } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { constants, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { lstat, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { ApplicationDatabase } from '../database';
 import { getMigrationIds } from '../database/migrations';
 import {
@@ -72,35 +73,62 @@ interface Settings {
 
 export class BackupError extends Error {}
 
-export interface BackupFileAccess {
-  inspect(path: string): Promise<{ isFile: boolean; sizeBytes: number }>;
-  readText(path: string): Promise<string>;
+interface OpenedBackupFile {
+  sizeBytes: number;
+  read(buffer: Buffer, length: number): Promise<number>;
+  close(): Promise<void>;
 }
 
-const defaultBackupFileAccess: BackupFileAccess = {
-  inspect: async (path) => {
-    const details = await lstat(path);
-    return { isFile: details.isFile() && !details.isSymbolicLink(), sizeBytes: details.size };
-  },
-  readText: (path) => readFile(path, 'utf8'),
-};
+async function openBackupFile(path: string): Promise<OpenedBackupFile> {
+  const selected = await lstat(path, { bigint: true });
+  if (!selected.isFile())
+    throw new BackupError('El archivo seleccionado no es un respaldo válido.');
+  const handle = await open(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || selected.dev !== opened.dev || selected.ino !== opened.ino)
+      throw new BackupError('El archivo seleccionado no es un respaldo válido.');
+    return {
+      sizeBytes: Number(opened.size),
+      read: async (buffer, length) => (await handle.read(buffer, 0, length, null)).bytesRead,
+      close: () => handle.close(),
+    };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
 
 export async function readBackupFileWithinLimit(
   path: string,
-  access: BackupFileAccess = defaultBackupFileAccess,
+  openFile = openBackupFile,
+  maxBytes = MAX_BACKUP_FILE_SIZE_BYTES,
 ): Promise<string> {
-  const details = await access.inspect(path);
-  if (!details.isFile) throw new BackupError('El archivo seleccionado no es un respaldo válido.');
-  if (
-    !Number.isSafeInteger(details.sizeBytes) ||
-    details.sizeBytes < 0 ||
-    details.sizeBytes > MAX_BACKUP_FILE_SIZE_BYTES
-  )
-    throw new BackupError('El respaldo supera el tamaño máximo admitido de 128 MB.');
-  const contents = await access.readText(path);
-  if (Buffer.byteLength(contents, 'utf8') > MAX_BACKUP_FILE_SIZE_BYTES)
-    throw new BackupError('El respaldo supera el tamaño máximo admitido de 128 MB.');
-  return contents;
+  const file = await openFile(path);
+  const tooLarge = 'El respaldo supera el tamaño máximo admitido de 128 MB.';
+  try {
+    if (!Number.isSafeInteger(file.sizeBytes) || file.sizeBytes < 0 || file.sizeBytes > maxBytes)
+      throw new BackupError(tooLarge);
+
+    const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
+    const decoder = new StringDecoder('utf8');
+    const chunks: string[] = [];
+    let remaining = maxBytes;
+    for (;;) {
+      const length = Math.min(buffer.length, remaining + 1);
+      const bytesRead = await file.read(buffer, length);
+      if (bytesRead === 0) break;
+      if (bytesRead > remaining) throw new BackupError(tooLarge);
+      remaining -= bytesRead;
+      chunks.push(decoder.write(buffer.subarray(0, bytesRead)));
+    }
+    return chunks.join('') + decoder.end();
+  } finally {
+    await file.close();
+  }
 }
 
 export type BackupCreationTrigger = 'MANUAL' | 'AUTOMATIC' | 'RESTORE_SAFETY';

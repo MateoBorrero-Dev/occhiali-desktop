@@ -8,7 +8,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { OpticalJobListPage } from '../../../../shared/database-models';
-import { formatJobTimestamp, unwrapOpticalJobResult } from '../../lib/optical-job-api';
+import { formatWorkDate, unwrapOpticalJobResult } from '../../lib/optical-job-api';
 import { Button } from '../ui/Button';
 import { buttonStyles } from '../ui/buttonStyles';
 import { Card } from '../ui/Card';
@@ -94,7 +94,7 @@ export function PrescriptionOpticalJobs({
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
                     {item.product ?? 'Producto sin especificar'} ·{' '}
-                    {formatJobTimestamp(item.createdAt)}
+                    {formatWorkDate(item.effectiveWorkDate)}
                   </p>
                 </div>
                 <Link

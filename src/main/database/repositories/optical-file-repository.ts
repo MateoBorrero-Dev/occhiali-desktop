@@ -15,7 +15,7 @@ interface OpticalFileRow {
   client_id: number;
   client_first_name: string;
   client_last_name: string;
-  file_date: string;
+  file_date: string | null;
   job_number: string | null;
   product: string | null;
   created_at: string;
@@ -36,7 +36,7 @@ const OPTICAL_FILES_CTE = `
       j.client_id,
       c.first_name AS client_first_name,
       c.last_name AS client_last_name,
-      coalesce(p.prescription_date, substr(j.created_at, 1, 10)) AS file_date,
+      coalesce(j.work_date, p.prescription_date) AS file_date,
       j.job_number,
       j.product,
       j.created_at,
@@ -114,7 +114,7 @@ export class OpticalFileRepository {
         `${OPTICAL_FILES_CTE}
          SELECT * FROM optical_files
          WHERE ${where}
-         ORDER BY created_at DESC, kind, record_id DESC
+         ORDER BY file_date DESC, kind, record_id DESC
          LIMIT @limit OFFSET @offset`,
       )
       .all(parameters) as OpticalFileRow[];

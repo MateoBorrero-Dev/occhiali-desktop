@@ -1,7 +1,11 @@
 import { ArrowLeft, Archive, UserRoundX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { Client, CreatePrescriptionBundleInput } from '../../../shared/database-models';
+import type {
+  Client,
+  CreateOpticalFileInput,
+  CreateOpticalFileResult,
+} from '../../../shared/database-models';
 import { IntegratedPrescriptionForm } from '../components/prescriptions/IntegratedPrescriptionForm';
 import { EmptyState } from '../components/common/EmptyState';
 import { PageHeader } from '../components/common/PageHeader';
@@ -39,11 +43,20 @@ export function PrescriptionCreatePage(): React.JSX.Element {
     };
   }, [fixedId]);
 
-  const submit = async (input: CreatePrescriptionBundleInput) => {
-    const created = unwrapPrescriptionResult(
-      await window.optica.prescriptions.createIntegrated(input),
-    );
-    if (!created.opticalJob) throw new Error('La operación no creó la ficha comercial esperada.');
+  const submit = async (input: CreateOpticalFileInput): Promise<CreateOpticalFileResult> => {
+    let created: CreateOpticalFileResult;
+    if (input.client.kind === 'existing' && input.prescription) {
+      const bundle = unwrapPrescriptionResult(
+        await window.optica.prescriptions.createIntegrated({
+          prescription: { ...input.prescription, clientId: input.client.id },
+          opticalJob: input.opticalJob,
+        }),
+      );
+      if (!bundle.opticalJob) throw new Error('La operación no creó la ficha comercial esperada.');
+      created = { prescription: bundle.prescription, opticalJob: bundle.opticalJob };
+    } else {
+      created = unwrapPrescriptionResult(await window.optica.prescriptions.createFile(input));
+    }
     void navigate(`/fichas/trabajo/${created.opticalJob.id}`, {
       replace: true,
       state: { message: 'Ficha óptica registrada correctamente.' },
@@ -96,7 +109,7 @@ export function PrescriptionCreatePage(): React.JSX.Element {
         description={
           client
             ? `La ficha quedará asociada exclusivamente a ${client.firstName} ${client.lastName}.`
-            : 'Registrá la graduación y la información comercial en una única pantalla.'
+            : 'Elegí o registrá un cliente y completá su ficha en una sola pantalla.'
         }
         action={
           <Link

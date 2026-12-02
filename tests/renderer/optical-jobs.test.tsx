@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/src/app/App';
+import { todayInArgentina } from '../../src/renderer/src/lib/optical-job-api';
 import type {
   Client,
+  CreateOpticalFileInput,
+  CreateOpticalFileResult,
   CreatePrescriptionBundleInput,
   OpticalJob,
   OpticalJobListPage,
@@ -16,6 +19,7 @@ import type {
   Prescription,
   UpdateOpticalFileInput,
 } from '../../src/shared/database-models';
+import type { PrescriptionIpcResult } from '../../src/shared/ipc-contracts';
 
 const CLIENT: Client = {
   id: 5,
@@ -40,6 +44,7 @@ const TREATMENTS: Treatment[] = [
   { id: 'ar-asa-pro', name: 'AR ASA Pro', isActive: true, createdAt: '2026-01-01T00:00:00.000Z' },
 ];
 const JOB: OpticalJob = {
+  workDate: '2025-03-02',
   id: 9,
   clientId: 5,
   prescriptionId: 3,
@@ -59,6 +64,7 @@ const JOB: OpticalJob = {
   treatments: [TREATMENTS[0]!],
 };
 const SUMMARY = {
+  effectiveWorkDate: JOB.workDate,
   id: 9,
   clientId: 5,
   clientFirstName: 'Laura',
@@ -137,6 +143,12 @@ function installApi(items = [SUMMARY]) {
         ok({ prescription: PRESCRIPTION, opticalJob: { ...JOB, ...input.opticalJob } }),
       ),
     ),
+    createFile: vi.fn(
+      (input: CreateOpticalFileInput): Promise<PrescriptionIpcResult<CreateOpticalFileResult>> =>
+        Promise.resolve(
+          ok({ prescription: input.prescription ? PRESCRIPTION : null, opticalJob: JOB }),
+        ),
+    ),
     correct: vi.fn(),
     revisions: vi.fn(() => Promise.resolve(ok([]))),
   };
@@ -153,7 +165,7 @@ function installApi(items = [SUMMARY]) {
             clientId: item.clientId,
             clientFirstName: item.clientFirstName,
             clientLastName: item.clientLastName,
-            fileDate: item.createdAt.slice(0, 10),
+            fileDate: item.effectiveWorkDate,
             jobNumber: item.jobNumber,
             product: item.product,
             createdAt: item.createdAt,
@@ -313,15 +325,141 @@ describe('módulo de fichas de trabajo', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.type(await screen.findByLabelText(/Número de ficha/), 'LC-001');
+    fireEvent.change(screen.getByLabelText(/Fecha del trabajo/), {
+      target: { value: '2025-08-17' },
+    });
     await user.click(screen.getByRole('radio', { name: 'Lentes de contacto' }));
     await user.click(screen.getByRole('button', { name: 'Guardar ficha' }));
     const submitted = api.prescriptions.createIntegrated.mock.calls[0]![0];
     expect(submitted.opticalJob).toMatchObject({
       jobNumber: 'LC-001',
+      workDate: '2025-08-17',
       product: 'Lentes de contacto',
       treatmentNames: [],
     });
     expect(submitted.prescription.values).toEqual([]);
+    expect(submitted.prescription.prescriptionDate).toBe('2025-08-17');
+  });
+
+  it('guarda el cliente nuevo, la receta y la ficha en una única solicitud aun con doble envío', async () => {
+    window.location.hash = '#/fichas/nueva';
+    const api = installApi();
+    const user = userEvent.setup();
+    let resolveCreate!: (result: PrescriptionIpcResult<CreateOpticalFileResult>) => void;
+    api.prescriptions.createFile.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    render(<App />);
+    await user.click(await screen.findByRole('radio', { name: 'Cliente nuevo' }));
+    const form = screen.getByTestId('integrated-prescription-form');
+    const workDate = within(form).getByLabelText(/Fecha del trabajo/);
+    expect(form.querySelectorAll('input[type="date"]')).toHaveLength(1);
+    expect(workDate).toHaveValue(todayInArgentina());
+    expect(within(form).queryByLabelText(/Fecha de receta/)).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText(/Fecha de nacimiento/)).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: /^Nombre/ }), 'Persona');
+    await user.type(screen.getByRole('textbox', { name: /^Apellido/ }), 'Ficticia');
+    await user.type(screen.getByLabelText(/Número de ficha/), 'QA-ETAPA-4');
+    await user.click(screen.getByRole('radio', { name: 'Anteojos de receta' }));
+    fireEvent.change(workDate, { target: { value: '2025-08-17' } });
+    fireEvent.change(screen.getByLabelText('DIP lejos OD'), { target: { value: '30,5' } });
+    const save = screen.getByRole('button', { name: 'Guardar ficha' });
+    fireEvent.submit(save.closest('form')!);
+    fireEvent.submit(save.closest('form')!);
+    expect(api.prescriptions.createFile).toHaveBeenCalledOnce();
+    expect(api.prescriptions.createFile.mock.calls[0]?.[0]).toMatchObject({
+      client: {
+        kind: 'new',
+        input: { firstName: 'Persona', lastName: 'Ficticia', birthDate: null },
+      },
+      opticalJob: { workDate: '2025-08-17', jobNumber: 'QA-ETAPA-4' },
+      prescription: {
+        prescriptionDate: '2025-08-17',
+        values: [{ dip: '30.50', distance: 'FAR', eye: 'OD' }],
+      },
+    });
+    expect(api.clients.create).not.toHaveBeenCalled();
+    resolveCreate(ok({ prescription: PRESCRIPTION, opticalJob: JOB }));
+    await waitFor(() => expect(window.location.hash).toBe('#/fichas/trabajo/9'));
+  });
+
+  it.each(['nuevo', 'existente'] as const)(
+    'guarda una ficha sin receta para un cliente %s',
+    async (kind) => {
+      window.location.hash = kind === 'nuevo' ? '#/fichas/nueva' : '#/clientes/5/trabajos/nuevo';
+      const api = installApi();
+      const user = userEvent.setup();
+      render(<App />);
+      if (kind === 'nuevo') {
+        await user.click(await screen.findByRole('radio', { name: 'Cliente nuevo' }));
+        await user.type(screen.getByRole('textbox', { name: /^Nombre/ }), 'Persona');
+        await user.type(screen.getByRole('textbox', { name: /^Apellido/ }), 'Ficticia');
+      } else {
+        expect(await screen.findByText('Ficticia, Laura')).toBeInTheDocument();
+        expect(screen.queryByRole('radio', { name: 'Cliente nuevo' })).not.toBeInTheDocument();
+      }
+      await user.click(screen.getByRole('checkbox', { name: 'Incluir receta y graduaciones' }));
+      expect(screen.queryByLabelText('DIP lejos OD')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(/Fecha del trabajo/), {
+        target: { value: '2025-08-18' },
+      });
+      await user.type(screen.getByLabelText(/Número de ficha/), 'QA-SIN-RECETA');
+      await user.click(screen.getByRole('radio', { name: 'Lentes de sol' }));
+      await user.click(screen.getByRole('button', { name: 'Guardar ficha' }));
+      expect(api.prescriptions.createFile.mock.calls[0]?.[0]).toMatchObject({
+        client:
+          kind === 'nuevo'
+            ? { kind: 'new', input: { firstName: 'Persona', lastName: 'Ficticia' } }
+            : { kind: 'existing', id: 5 },
+        prescription: null,
+        opticalJob: {
+          jobNumber: 'QA-SIN-RECETA',
+          product: 'Lentes de sol',
+          workDate: '2025-08-18',
+        },
+      });
+      expect(api.clients.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ofrece elegir una coincidencia activa y rechaza seleccionar una archivada', async () => {
+    window.location.hash = '#/fichas/nueva';
+    const api = installApi();
+    const user = userEvent.setup();
+    api.prescriptions.createFile.mockResolvedValueOnce({
+      ok: false,
+      error: {
+        code: 'POSSIBLE_DUPLICATE_CLIENT',
+        message: 'Hay coincidencias.',
+        clientMatches: [
+          CLIENT,
+          { id: 6, firstName: 'Cliente', lastName: 'Archivado', phone: null, isArchived: true },
+        ],
+      },
+    });
+    render(<App />);
+    await user.click(await screen.findByRole('radio', { name: 'Cliente nuevo' }));
+    await user.type(screen.getByRole('textbox', { name: /^Nombre/ }), 'Laura');
+    await user.type(screen.getByRole('textbox', { name: /^Apellido/ }), 'Ficticia');
+    await user.type(screen.getByLabelText(/Número de ficha/), 'QA-COINCIDENCIA');
+    await user.click(screen.getByRole('radio', { name: 'Lentes de sol' }));
+    await user.click(screen.getByRole('button', { name: 'Guardar ficha' }));
+    expect(await screen.findByText(/Encontramos posibles coincidencias/)).toBeInTheDocument();
+    expect(screen.getByText('(archivado)')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Usar a Cliente Archivado/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar ficha' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Usar a Laura Ficticia' }));
+    expect(screen.getByLabelText(/Número de ficha/)).toHaveValue('QA-COINCIDENCIA');
+    await user.click(screen.getByRole('button', { name: 'Guardar ficha' }));
+    expect(api.prescriptions.createIntegrated.mock.calls[0]?.[0].prescription.clientId).toBe(
+      CLIENT.id,
+    );
+    expect(api.prescriptions.createFile).toHaveBeenCalledOnce();
   });
 
   it('previene doble envío durante el guardado', async () => {
@@ -353,6 +491,9 @@ describe('módulo de fichas de trabajo', () => {
     installApi();
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Ficha 000152' })).toBeInTheDocument();
+    expect(screen.getByText('Fecha de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('02/03/2025')).toBeInTheDocument();
+    expect(screen.queryByText('Última modificación')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Volver' })).toHaveAttribute('href', '#/fichas');
     expect(screen.getByText('Orgánico 1.60')).toBeInTheDocument();
     expect(screen.getByText('Marca ficticia')).toBeInTheDocument();
@@ -394,9 +535,16 @@ describe('módulo de fichas de trabajo', () => {
   it('edita valores actuales conservando cliente e ID', async () => {
     window.location.hash = '#/trabajos/9/editar';
     const api = installApi();
+    api.prescriptions.get.mockResolvedValue(
+      ok({ ...PRESCRIPTION, values: [{ ...PRESCRIPTION.values[0]!, dip: '30.50' }] }),
+    );
     const user = userEvent.setup();
     render(<App />);
     const model = await screen.findByLabelText(/Modelo/);
+    expect(screen.getByLabelText(/Fecha de trabajo/)).toHaveValue('2025-03-02');
+    expect(screen.getByLabelText(/Fecha de receta/)).toHaveValue(PRESCRIPTION.prescriptionDate);
+    expect(screen.getByLabelText('DIP lejos OD')).toHaveValue('30,5');
+    expect(screen.getByLabelText('DIP lejos OI')).toHaveValue('');
     const orderedHeadings = [
       screen.getByRole('heading', { name: 'Cliente y datos generales' }),
       screen.getByRole('heading', { name: 'Graduaciones' }),
@@ -439,6 +587,7 @@ describe('módulo de fichas de trabajo', () => {
     ];
     expect(commercialInput).toMatchObject({
       opticalJob: {
+        workDate: '2025-03-02',
         lens: 'Orgánico 1.60',
         brand: 'Marca ficticia',
         frameModel: 'Modelo actualizado',
@@ -448,6 +597,68 @@ describe('módulo de fichas de trabajo', () => {
     });
     await waitFor(() => expect(window.location.hash).toBe('#/fichas/trabajo/9'));
     expect(screen.queryByText(/Guardar datos comerciales/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['2025-03-01T02:59:59Z', '2025-02-28'],
+    ['2025-03-01T03:00:00Z', '2025-03-01'],
+  ])('sugiere el día de Argentina en %s', (instant, date) => {
+    expect(todayInArgentina(new Date(instant))).toBe(date);
+  });
+
+  it.each([
+    [3, '01/03/2026'],
+    [null, 'Sin informar'],
+  ])(
+    'muestra la fecha histórica adecuada cuando falta la fecha propia (%s)',
+    async (prescriptionId, expectedDate) => {
+      window.location.hash = '#/trabajos/9';
+      const api = installApi();
+      api.opticalJobs.get.mockResolvedValue(ok({ ...JOB, prescriptionId, workDate: null }));
+      render(<App />);
+      const label = await screen.findByText('Fecha de trabajo');
+      expect(label.nextElementSibling).toHaveTextContent(expectedDate);
+    },
+  );
+
+  it('envía la corrección integrada sin fabricar un motivo', async () => {
+    window.location.hash = '#/trabajos/9/editar';
+    const api = installApi();
+    const user = userEvent.setup();
+    render(<App />);
+    const sphere = await screen.findByLabelText('ESF lejos OD');
+    expect(screen.getByLabelText(/Motivo de la corrección óptica/)).not.toBeRequired();
+    fireEvent.change(sphere, { target: { value: '-2,25' } });
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(api.opticalJobs.updateFile).toHaveBeenCalledWith(9, expect.any(Object));
+    const [, submitted] = api.opticalJobs.updateFile.mock.calls[0] as unknown as [
+      number,
+      UpdateOpticalFileInput,
+    ];
+    expect(submitted.prescription?.reason).toBeNull();
+    expect(submitted.prescription?.values[0]?.sphere).toBe('-2.25');
+  });
+
+  it('permite fechar una ficha histórica sin receta', async () => {
+    window.location.hash = '#/trabajos/9/editar';
+    const api = installApi();
+    api.opticalJobs.get.mockResolvedValue(ok({ ...JOB, prescriptionId: null, workDate: null }));
+    const user = userEvent.setup();
+    render(<App />);
+    const field = await screen.findByLabelText(/Fecha de trabajo/);
+    expect(field).toHaveValue('');
+    expect(screen.getByText(/se muestra «Sin informar»/)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '2025-01-17' } });
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(api.opticalJobs.updateFile).toHaveBeenCalledWith(9, expect.any(Object));
+    const [, submitted] = api.opticalJobs.updateFile.mock.calls[0] as unknown as [
+      number,
+      UpdateOpticalFileInput,
+    ];
+    expect(submitted).toMatchObject({
+      prescription: null,
+      opticalJob: { prescriptionId: null, workDate: '2025-01-17' },
+    });
   });
 
   it('conserva la nota histórica como solo lectura y envía una única observación editable', async () => {

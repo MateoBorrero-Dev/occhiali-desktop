@@ -1,26 +1,44 @@
 import type Database from 'better-sqlite3';
 import type {
+  CreateOpticalFileInput,
+  CreateOpticalFileResult,
   CreatePrescriptionBundleInput,
   CreatePrescriptionBundleResult,
+  OpticalFileClientMatch,
   UpdateOpticalFileInput,
   UpdateOpticalFileResult,
 } from '../../../shared/database-models';
 import {
+  parseCreateOpticalFileInput,
   parseCreatePrescriptionBundleInput,
   parseUpdateOpticalFileInput,
+  requiresPrescriptionForProduct,
 } from '../../../shared/prescription-job-validation';
 import { PrescriptionValidationError } from '../../../shared/prescription-validation';
 import {
   OpticalJobNotFoundError,
   type OpticalJobRepository,
 } from '../repositories/optical-job-repository';
-import type { PrescriptionRepository } from '../repositories/prescription-repository';
+import type { ClientRepository } from '../repositories/client-repository';
+import {
+  ArchivedClientPrescriptionError,
+  PrescriptionClientNotFoundError,
+  type PrescriptionRepository,
+} from '../repositories/prescription-repository';
+
+export class PossibleDuplicateOpticalFileClientError extends Error {
+  public constructor(public readonly matches: OpticalFileClientMatch[]) {
+    super('Hay posibles coincidencias. Elegí un cliente existente o confirmá un alta separada.');
+    this.name = 'PossibleDuplicateOpticalFileClientError';
+  }
+}
 
 export class PrescriptionJobService {
   public constructor(
     private readonly database: Database.Database,
     private readonly prescriptions: PrescriptionRepository,
     private readonly opticalJobs: OpticalJobRepository,
+    private readonly clients: ClientRepository,
   ) {}
 
   public create(input: CreatePrescriptionBundleInput): CreatePrescriptionBundleResult {
@@ -41,22 +59,71 @@ export class PrescriptionJobService {
       });
     }
 
-    return this.database.transaction(() => {
-      const prescription = normalized.opticalJob
-        ? this.prescriptions.createIntegratedWithValuesInTransaction(
-            normalized.prescription,
-            requireOpticalData,
-          )
-        : this.prescriptions.createWithValuesInTransaction(normalized.prescription);
-      const opticalJob = normalized.opticalJob
-        ? this.opticalJobs.createWithTreatmentsInTransaction({
+    return this.database.transaction(() => this.insertBundle(normalized, requireOpticalData))();
+  }
+
+  public createFile(input: CreateOpticalFileInput): CreateOpticalFileResult {
+    const normalized = parseCreateOpticalFileInput(input);
+    return this.database
+      .transaction(() => {
+        const selection = normalized.client;
+        if (selection.kind === 'new') {
+          this.clients.assertDocumentAvailable(selection.input.documentNumber);
+          const matches = this.clients.findOpticalFileMatches(selection.input);
+          const confirmed = new Set(selection.confirmedMatchIds);
+          if (
+            matches.length &&
+            (confirmed.size !== matches.length || matches.some(({ id }) => !confirmed.has(id)))
+          ) {
+            throw new PossibleDuplicateOpticalFileClientError(matches);
+          }
+        }
+        const client =
+          selection.kind === 'new'
+            ? this.clients.create(selection.input)
+            : this.clients.getById(selection.id);
+        if (!client) throw new PrescriptionClientNotFoundError();
+        if (client.isArchived) throw new ArchivedClientPrescriptionError();
+
+        if (normalized.prescription === null) {
+          const opticalJob = this.opticalJobs.createWithTreatmentsInTransaction({
             ...normalized.opticalJob,
-            clientId: prescription.clientId,
-            prescriptionId: prescription.id,
-          })
-        : null;
-      return { prescription, opticalJob };
-    })();
+            clientId: client.id,
+            prescriptionId: null,
+          });
+          return { prescription: null, opticalJob };
+        }
+        const result = this.insertBundle(
+          {
+            prescription: { ...normalized.prescription, clientId: client.id },
+            opticalJob: normalized.opticalJob,
+          },
+          requiresPrescriptionForProduct(normalized.opticalJob.product),
+        );
+        if (!result.opticalJob) throw new Error('La operación no creó la ficha.');
+        return { prescription: result.prescription, opticalJob: result.opticalJob };
+      })
+      .immediate();
+  }
+
+  private insertBundle(
+    normalized: CreatePrescriptionBundleInput,
+    requireOpticalData: boolean,
+  ): CreatePrescriptionBundleResult {
+    const prescription = normalized.opticalJob
+      ? this.prescriptions.createIntegratedWithValuesInTransaction(
+          normalized.prescription,
+          requireOpticalData,
+        )
+      : this.prescriptions.createWithValuesInTransaction(normalized.prescription);
+    const opticalJob = normalized.opticalJob
+      ? this.opticalJobs.createWithTreatmentsInTransaction({
+          ...normalized.opticalJob,
+          clientId: prescription.clientId,
+          prescriptionId: prescription.id,
+        })
+      : null;
+    return { prescription, opticalJob };
   }
 
   public update(jobId: number, input: UpdateOpticalFileInput): UpdateOpticalFileResult {

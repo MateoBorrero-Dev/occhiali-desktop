@@ -46,7 +46,7 @@ interface PrescriptionRevisionRow {
   id: number;
   prescription_id: number;
   revision_number: number;
-  reason: string;
+  reason: string | null;
   prescription_date: string;
   prescriber_name: string | null;
   addition_od: number | null;
@@ -318,7 +318,7 @@ export class PrescriptionRepository {
       .run({
         prescriptionId: id,
         revisionNumber: maximum.maximum + 1,
-        reason: normalized.reason,
+        reason: normalized.reason ?? null,
         prescriptionDate: current.prescriptionDate,
         prescriberName: current.prescriberName,
         additionOd: toScaledHundredths(current.additionOd),

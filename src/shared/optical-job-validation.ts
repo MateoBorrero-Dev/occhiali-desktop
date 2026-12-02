@@ -30,6 +30,7 @@ export const OPTICAL_JOB_FIELD_LIMITS = Object.freeze({
 });
 
 const DETAIL_KEYS = [
+  'workDate',
   'jobNumber',
   'product',
   'lens',
@@ -192,8 +193,20 @@ function treatmentNames(value: unknown): string[] {
   return parsed;
 }
 
+function parseWorkDate(value: unknown): string | null {
+  if (value === null || value === '') return null;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value) return value;
+  }
+  throw new OpticalJobValidationError([
+    { field: 'workDate', message: 'Ingresá una fecha de trabajo válida.' },
+  ]);
+}
+
 function parseDetails(record: Record<string, unknown>): CreateIntegratedOpticalJobInput {
   return {
+    ...(record.workDate === undefined ? {} : { workDate: parseWorkDate(record.workDate) }),
     jobNumber: optionalText(record.jobNumber, 'jobNumber', 'El número de ficha'),
     product: optionalText(record.product, 'product', 'El producto'),
     lens: optionalText(record.lens, 'lens', 'El cristal'),

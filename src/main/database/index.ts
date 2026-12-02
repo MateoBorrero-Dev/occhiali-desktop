@@ -39,6 +39,7 @@ export class ApplicationDatabase {
       database,
       this.prescriptions,
       this.opticalJobs,
+      this.clients,
     );
     this.queries = new QueryRepository(database);
     this.deliveryReceipts = new DeliveryReceiptRepository(database);

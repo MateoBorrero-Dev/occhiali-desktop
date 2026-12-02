@@ -9,7 +9,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Client, OpticalJobListPage } from '../../../../shared/database-models';
-import { formatJobTimestamp, unwrapOpticalJobResult } from '../../lib/optical-job-api';
+import { formatWorkDate, unwrapOpticalJobResult } from '../../lib/optical-job-api';
 import { EmptyState } from '../common/EmptyState';
 import { Button } from '../ui/Button';
 import { buttonStyles } from '../ui/buttonStyles';
@@ -119,7 +119,7 @@ export function ClientOpticalJobHistory({ client }: { client: Client }): React.J
                 {state.page.items.map((item) => (
                   <tr key={item.id}>
                     <td className="px-5 py-4 text-slate-600">
-                      {formatJobTimestamp(item.createdAt)}
+                      {formatWorkDate(item.effectiveWorkDate)}
                     </td>
                     <td className="px-4 py-4 font-semibold">{item.jobNumber ?? 'Sin número'}</td>
                     <td className="px-4 py-4 text-slate-700">{item.product ?? '—'}</td>

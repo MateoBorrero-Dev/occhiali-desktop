@@ -18,7 +18,7 @@ import { Button } from '../components/ui/Button';
 import { buttonStyles } from '../components/ui/buttonStyles';
 import { Card } from '../components/ui/Card';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
-import { formatJobTimestamp, unwrapOpticalJobResult } from '../lib/optical-job-api';
+import { formatWorkDate, unwrapOpticalJobResult } from '../lib/optical-job-api';
 
 const PAGE_SIZE = 25;
 type ListState =
@@ -156,7 +156,7 @@ export function WorkPage({ embedded = false }: { embedded?: boolean }): React.JS
                     <th className="px-4 py-3">Cliente</th>
                     <th className="px-4 py-3">Producto</th>
                     <th className="px-4 py-3">Modelo</th>
-                    <th className="px-4 py-3">Registro</th>
+                    <th className="px-4 py-3">Fecha de trabajo</th>
                     <th className="px-5 py-3 text-right">Acciones</th>
                   </tr>
                 </thead>
@@ -174,7 +174,7 @@ export function WorkPage({ embedded = false }: { embedded?: boolean }): React.JS
                         {item.frameModel ?? 'Sin especificar'}
                       </td>
                       <td className="px-4 py-4 text-slate-600">
-                        {formatJobTimestamp(item.createdAt)}
+                        {formatWorkDate(item.effectiveWorkDate)}
                       </td>
                       <td className="px-5 py-4">
                         <div className="flex justify-end gap-2">

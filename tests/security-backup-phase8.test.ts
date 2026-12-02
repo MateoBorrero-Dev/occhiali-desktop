@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFile, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -169,6 +170,7 @@ describe('backup cifrado y disaster recovery', () => {
       '005_prescription_additions',
       '006_delivery_receipts',
       '007_optical_job_commercial_details',
+      '008_work_date_and_optional_revision_reason',
     ]);
   });
   it('respalda y restaura una base vacía real', async () => {
@@ -280,18 +282,58 @@ describe('backup cifrado y disaster recovery', () => {
     await expect(value.service.verifySelected(RECOVERY)).rejects.toThrow('versión futura');
   });
   it('rechaza por metadatos un respaldo excesivo antes de leer su contenido', async () => {
-    const readText = vi.fn(() => Promise.resolve('{no debe leerse}'));
+    const read = vi.fn(() => Promise.resolve(0));
+    const close = vi.fn(() => Promise.resolve());
     await expect(
-      readBackupFileWithinLimit('respaldo-simulado.ocbackup', {
-        inspect: () =>
-          Promise.resolve({
-            isFile: true,
-            sizeBytes: MAX_BACKUP_FILE_SIZE_BYTES + 1,
-          }),
-        readText,
-      }),
+      readBackupFileWithinLimit('respaldo-simulado.ocbackup', () =>
+        Promise.resolve({ sizeBytes: MAX_BACKUP_FILE_SIZE_BYTES + 1, read, close }),
+      ),
     ).rejects.toThrow('tamaño máximo admitido de 128 MB');
-    expect(readText).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('lee UTF-8 incluso cuando un carácter queda dividido entre dos bloques', async () => {
+    const { directory } = fixture();
+    const path = join(directory, 'normal.ocbackup');
+    const contents = 'a'.repeat(64 * 1024 - 1) + 'ó';
+    writeFileSync(path, contents);
+    await expect(
+      readBackupFileWithinLimit(path, undefined, Buffer.byteLength(contents)),
+    ).resolves.toBe(contents);
+  });
+
+  it('detiene la lectura al límite más un byte si el respaldo crece con el descriptor abierto', async () => {
+    const { directory } = fixture();
+    const path = join(directory, 'crece.ocbackup');
+    writeFileSync(path, '1234');
+    const handle = await open(path, 'r');
+    const sizeBytes = (await handle.stat()).size;
+    let total = 0;
+    const lengths: number[] = [];
+    const close = vi.fn(() => handle.close());
+    await expect(
+      readBackupFileWithinLimit(
+        path,
+        () =>
+          Promise.resolve({
+            sizeBytes,
+            read: async (buffer, length) => {
+              lengths.push(length);
+              const { bytesRead } = await handle.read(buffer, 0, length, null);
+              total += bytesRead;
+              if (lengths.length === 1) await appendFile(path, '5678901234567890');
+              return bytesRead;
+            },
+            close,
+          }),
+        8,
+      ),
+    ).rejects.toThrow('tamaño máximo admitido de 128 MB');
+    expect(lengths).toEqual([9, 5]);
+    expect(total).toBe(9);
+    expect(close).toHaveBeenCalledOnce();
+    expect(readFileSync(path, 'utf8')).toBe('12345678901234567890');
   });
 });
 

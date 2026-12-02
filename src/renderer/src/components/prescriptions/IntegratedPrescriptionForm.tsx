@@ -2,8 +2,10 @@ import { Save, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type {
   Client,
-  CreatePrescriptionBundleInput,
-  CreatePrescriptionBundleResult,
+  CreateClientInput,
+  CreateOpticalFileInput,
+  CreateOpticalFileResult,
+  OpticalFileClientMatch,
   CreatePrescriptionValueInput,
   Eye,
   OpticalJob,
@@ -18,7 +20,7 @@ import {
   OpticalJobValidationError,
 } from '../../../../shared/optical-job-validation';
 import {
-  parseCreatePrescriptionBundleInput,
+  parseCreateOpticalFileInput,
   parseUpdateOpticalFileInput,
 } from '../../../../shared/prescription-job-validation';
 import {
@@ -27,8 +29,10 @@ import {
   PrescriptionValidationError,
 } from '../../../../shared/prescription-validation';
 import { unwrapClientResult } from '../../lib/client-api';
-import { OpticalJobRequestError } from '../../lib/optical-job-api';
-import { PrescriptionRequestError } from '../../lib/prescription-api';
+import { ClientValidationError } from '../../../../shared/client-validation';
+import { ClientFields } from '../clients/ClientForm';
+import { OpticalJobRequestError, todayInArgentina } from '../../lib/optical-job-api';
+import { formatDip, PrescriptionRequestError } from '../../lib/prescription-api';
 import { SharedPrescriptionWarning } from './SharedPrescriptionWarning';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -43,7 +47,7 @@ interface CreateProps extends CommonProps {
   initialPrescription?: never;
   relatedJobs?: never;
   relatedJobTotal?: never;
-  onSubmit: (input: CreatePrescriptionBundleInput) => Promise<CreatePrescriptionBundleResult>;
+  onSubmit: (input: CreateOpticalFileInput) => Promise<CreateOpticalFileResult>;
 }
 
 interface EditProps extends CommonProps {
@@ -68,6 +72,7 @@ interface OpticalRow {
 
 interface FormValues {
   clientId: string;
+  workDate: string;
   prescriptionDate: string;
   prescriberName: string;
   generalObservations: string;
@@ -131,13 +136,15 @@ function initialValues(
       sphere: current?.sphere ?? '',
       cylinder: current?.cylinder ?? '',
       axis: current?.axis === null || current?.axis === undefined ? '' : String(current.axis),
-      dip: current?.dip ?? '',
+      dip: formatDip(current?.dip ?? null),
       height: current?.height ?? '',
     };
   });
+  const today = job ? '' : todayInArgentina();
   return {
     clientId: String(client?.id ?? ''),
-    prescriptionDate: prescription?.prescriptionDate ?? new Date().toISOString().slice(0, 10),
+    workDate: job ? (job.workDate ?? '') : today,
+    prescriptionDate: prescription?.prescriptionDate ?? today,
     prescriberName: prescription?.prescriberName ?? '',
     generalObservations: job?.observations ?? '',
     rows,
@@ -232,7 +239,15 @@ export function IntegratedPrescriptionForm(
   const [values, setValues] = useState<FormValues>(() =>
     initialValues(fixedClient, initialJob, initialPrescription),
   );
-  const [selectedClient, setSelectedClient] = useState<Client | undefined>(fixedClient);
+  const [selectedClient, setSelectedClient] = useState<OpticalFileClientMatch | undefined>(
+    fixedClient,
+  );
+  const [newClientMode, setNewClientMode] = useState(false);
+  const [newClient, setNewClient] = useState<CreateClientInput>({ firstName: '', lastName: '' });
+  const [clientMatches, setClientMatches] = useState<OpticalFileClientMatch[]>([]);
+  const [confirmSeparateClient, setConfirmSeparateClient] = useState(false);
+  const [includePrescription, setIncludePrescription] = useState(true);
+  const showPrescription = editing ? Boolean(initialPrescription) : includePrescription;
   const [clientQuery, setClientQuery] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
   const [clientLoadError, setClientLoadError] = useState(false);
@@ -246,7 +261,7 @@ export function IntegratedPrescriptionForm(
   const clientSearchSequence = useRef(0);
 
   useEffect(() => {
-    if (fixedClient) return;
+    if (fixedClient || newClientMode) return;
     const query = clientQuery.trim();
     if (query.length < 2) {
       clientSearchSequence.current += 1;
@@ -259,14 +274,29 @@ export function IntegratedPrescriptionForm(
         .list({ query, status: 'active', limit: 10, offset: 0 })
         .then(unwrapClientResult)
         .then((page) => {
-          if (clientSearchSequence.current === request) setClients(page.items);
+          if (clientSearchSequence.current === request) {
+            setClients(page.items.filter((item) => !item.isArchived));
+          }
         })
         .catch(() => {
           if (clientSearchSequence.current === request) setClientLoadError(true);
         });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [clientQuery, fixedClient]);
+  }, [clientQuery, fixedClient, newClientMode]);
+
+  const chooseExistingClient = (client: OpticalFileClientMatch) => {
+    if (client.isArchived) return;
+    clientSearchSequence.current += 1;
+    setSelectedClient(client);
+    setNewClientMode(false);
+    setClientMatches([]);
+    setConfirmSeparateClient(false);
+    setClientQuery('');
+    setClients([]);
+    setClientLoadError(false);
+    update('clientId', String(client.id));
+  };
 
   const update = (field: Exclude<keyof FormValues, 'rows'>, value: string): void => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -292,14 +322,19 @@ export function IntegratedPrescriptionForm(
     }));
   };
 
-  const createInput = (): CreatePrescriptionBundleInput | UpdateOpticalFileInput => {
+  const createInput = (): CreateOpticalFileInput | UpdateOpticalFileInput => {
     if (!editing && !values.jobNumber.trim()) {
       throw new OpticalJobValidationError([
         { field: 'jobNumber', message: 'Ingresá el número de ficha.' },
       ]);
     }
+    if (!editing && !values.workDate) {
+      throw new OpticalJobValidationError([
+        { field: 'workDate', message: 'Ingresá la fecha del trabajo.' },
+      ]);
+    }
     const prescriptionCore = {
-      prescriptionDate: values.prescriptionDate,
+      prescriptionDate: editing ? values.prescriptionDate : values.workDate,
       prescriberName: values.prescriberName,
       additionOd: initialPrescription?.additionOd ?? null,
       additionOi: initialPrescription?.additionOi ?? null,
@@ -308,6 +343,7 @@ export function IntegratedPrescriptionForm(
     };
     const opticalJob = {
       ...(editing ? { prescriptionId: props.initialJob.prescriptionId } : {}),
+      workDate: values.workDate || null,
       jobNumber: values.jobNumber,
       product: values.product,
       lens: values.lens,
@@ -326,7 +362,7 @@ export function IntegratedPrescriptionForm(
       let prescription = null;
       if (initialPrescription) {
         const candidate = parseCorrectPrescriptionInput(
-          { ...prescriptionCore, reason: values.correctionReason || 'Edición de ficha' },
+          { ...prescriptionCore, reason: values.correctionReason },
           false,
         );
         const currentComparable = JSON.stringify({
@@ -354,15 +390,7 @@ export function IntegratedPrescriptionForm(
           values: candidate.values,
         });
         if (currentComparable !== nextComparable) {
-          if (!values.correctionReason.trim()) {
-            throw new PrescriptionValidationError([
-              { field: 'reason', message: 'Indicá el motivo de la corrección óptica.' },
-            ]);
-          }
-          prescription = parseCorrectPrescriptionInput(
-            { ...prescriptionCore, reason: values.correctionReason },
-            false,
-          );
+          prescription = candidate;
         }
       }
       return parseUpdateOpticalFileInput({
@@ -371,11 +399,15 @@ export function IntegratedPrescriptionForm(
         confirmSharedPrescription,
       });
     }
-    return parseCreatePrescriptionBundleInput({
-      prescription: {
-        clientId: Number(values.clientId),
-        ...prescriptionCore,
-      },
+    return parseCreateOpticalFileInput({
+      client: newClientMode
+        ? {
+            kind: 'new',
+            input: newClient,
+            confirmedMatchIds: confirmSeparateClient ? clientMatches.map(({ id }) => id) : [],
+          }
+        : { kind: 'existing', id: Number(values.clientId) },
+      prescription: includePrescription ? prescriptionCore : null,
       opticalJob,
     });
   };
@@ -389,9 +421,15 @@ export function IntegratedPrescriptionForm(
       submittingRef.current = true;
       setSubmitting(true);
       if (editing) await props.onSubmit(input as UpdateOpticalFileInput);
-      else await props.onSubmit(input as CreatePrescriptionBundleInput);
+      else await props.onSubmit(input as CreateOpticalFileInput);
     } catch (error: unknown) {
-      if (
+      if (error instanceof ClientValidationError) {
+        setErrors(
+          Object.fromEntries(
+            error.issues.map(({ field, message }) => [`newClient.${field}`, message]),
+          ),
+        );
+      } else if (
         error instanceof PrescriptionValidationError ||
         error instanceof OpticalJobValidationError
       ) {
@@ -400,7 +438,10 @@ export function IntegratedPrescriptionForm(
         error instanceof PrescriptionRequestError ||
         error instanceof OpticalJobRequestError
       ) {
-        if (error.detail.code === 'DUPLICATE_JOB_NUMBER') {
+        if (error.detail.code === 'POSSIBLE_DUPLICATE_CLIENT' && 'clientMatches' in error.detail) {
+          setClientMatches(error.detail.clientMatches ?? []);
+          setConfirmSeparateClient(false);
+        } else if (error.detail.code === 'DUPLICATE_JOB_NUMBER') {
           setErrors({ jobNumber: error.detail.message });
         } else if (error.detail.code === 'ARCHIVED_CLIENT') {
           setErrors({ clientId: error.detail.message });
@@ -446,7 +487,7 @@ export function IntegratedPrescriptionForm(
             <SectionHeading
               number={1}
               title="Cliente y datos generales"
-              description="Seleccioná el cliente e ingresá la fecha, el profesional y el número único de ficha."
+              description="Seleccioná el cliente e ingresá las fechas, el profesional y el número único de ficha."
             />
           </div>
           <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -454,7 +495,35 @@ export function IntegratedPrescriptionForm(
               <span>
                 Cliente <span className="text-red-700">*</span>
               </span>
-              {selectedClient ? (
+              {!editing && !fixedClient && (
+                <fieldset className="mt-2 flex flex-wrap gap-4" disabled={submitting}>
+                  <legend className="sr-only">Cómo registrar el cliente</legend>
+                  <label className="flex min-h-11 items-center gap-2">
+                    <input
+                      type="radio"
+                      name="client-mode"
+                      checked={!newClientMode}
+                      onChange={() => setNewClientMode(false)}
+                    />
+                    Cliente existente
+                  </label>
+                  <label className="flex min-h-11 items-center gap-2">
+                    <input
+                      type="radio"
+                      name="client-mode"
+                      checked={newClientMode}
+                      onChange={() => {
+                        clientSearchSequence.current += 1;
+                        setNewClientMode(true);
+                        setClientLoadError(false);
+                        setErrors({});
+                      }}
+                    />
+                    Cliente nuevo
+                  </label>
+                </fieldset>
+              )}
+              {newClientMode ? null : selectedClient ? (
                 <div className="mt-2 flex min-h-12 items-center justify-between gap-3 rounded-xl border border-teal-300 bg-teal-50 px-4">
                   <span className="font-bold text-teal-950">
                     {selectedClient.lastName}, {selectedClient.firstName}
@@ -505,12 +574,7 @@ export function IntegratedPrescriptionForm(
                           <button
                             type="button"
                             className="min-h-12 w-full px-4 py-3 text-left text-base hover:bg-teal-50 focus-visible:outline-3 focus-visible:outline-offset-[-3px] focus-visible:outline-teal-700"
-                            onClick={() => {
-                              setSelectedClient(client);
-                              setClientQuery('');
-                              setClients([]);
-                              update('clientId', String(client.id));
-                            }}
+                            onClick={() => chooseExistingClient(client)}
                           >
                             <span className="font-bold">
                               {client.lastName}, {client.firstName}
@@ -527,30 +591,130 @@ export function IntegratedPrescriptionForm(
               )}
               <FieldError id="clientId-error" message={errors.clientId} />
             </div>
+            {newClientMode && (
+              <fieldset className="min-w-0 lg:col-span-2" disabled={submitting}>
+                <legend className="mb-3 text-base font-bold">Datos del cliente nuevo</legend>
+                <ClientFields
+                  values={newClient}
+                  errors={Object.fromEntries(
+                    Object.entries(errors)
+                      .filter(([field]) => field.startsWith('newClient.'))
+                      .map(([field, message]) => [field.slice('newClient.'.length), message]),
+                  )}
+                  updateValue={(field, value) => {
+                    setNewClient((current) => ({ ...current, [field]: value }));
+                    setClientMatches([]);
+                    setConfirmSeparateClient(false);
+                    setErrors((current) => ({
+                      ...current,
+                      [`newClient.${field}`]: undefined,
+                      form: undefined,
+                    }));
+                  }}
+                  showBirthDate={false}
+                  notesLabel="Observaciones del cliente"
+                />
+                {clientMatches.length > 0 && (
+                  <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                    <p className="font-bold" role="alert">
+                      Encontramos posibles coincidencias por nombre o teléfono.
+                    </p>
+                    <ul className="mt-2 space-y-2">
+                      {clientMatches.map((match) => (
+                        <li key={match.id} className="flex flex-wrap items-center gap-2">
+                          <span>
+                            {match.firstName} {match.lastName}
+                            {match.phone ? ` · ${match.phone}` : ''}
+                          </span>
+                          {match.isArchived ? (
+                            <span className="text-sm">(archivado)</span>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              onClick={() => chooseExistingClient(match)}
+                            >
+                              Usar a {match.firstName} {match.lastName}
+                            </Button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    <label className="mt-3 flex min-h-11 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={confirmSeparateClient}
+                        onChange={(event) => setConfirmSeparateClient(event.target.checked)}
+                      />
+                      Confirmo que quiero crear un cliente separado
+                    </label>
+                  </div>
+                )}
+              </fieldset>
+            )}
             <label className={labelClassName}>
-              Fecha <span className="text-red-700">*</span>
+              Fecha {editing ? 'de' : 'del'} trabajo{' '}
+              {!editing && <span className="text-red-700">*</span>}
               <input
                 type="date"
                 className={inputClassName}
-                value={values.prescriptionDate}
-                disabled={editing && !initialPrescription}
-                onChange={(event) => update('prescriptionDate', event.target.value)}
-                aria-invalid={Boolean(errors.prescriptionDate)}
+                value={values.workDate}
+                required={!editing}
+                onChange={(event) => update('workDate', event.target.value)}
+                aria-invalid={Boolean(errors.workDate)}
+                aria-describedby={errors.workDate ? 'workDate-error' : undefined}
               />
-              <FieldError id="prescriptionDate-error" message={errors.prescriptionDate} />
+              <FieldError id="workDate-error" message={errors.workDate} />
+              {editing && !values.workDate && (
+                <span className="mt-1 block text-sm font-normal text-slate-600">
+                  {initialPrescription
+                    ? 'Si dejás este campo vacío, se muestra la fecha de la receta.'
+                    : 'Si dejás este campo vacío, se muestra «Sin informar».'}
+                </span>
+              )}
             </label>
-            <label className={labelClassName}>
-              Profesional <span className="font-normal text-slate-600">(opcional)</span>
-              <input
-                className={inputClassName}
-                value={values.prescriberName}
-                disabled={editing && !initialPrescription}
-                maxLength={PRESCRIPTION_FIELD_LIMITS.prescriberName}
-                onChange={(event) => update('prescriberName', event.target.value)}
-                aria-invalid={Boolean(errors.prescriberName)}
-              />
-              <FieldError id="prescriberName-error" message={errors.prescriberName} />
-            </label>
+            {!editing && (
+              <label className="flex min-h-12 items-center gap-3 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={includePrescription}
+                  disabled={submitting}
+                  onChange={(event) => {
+                    setIncludePrescription(event.target.checked);
+                    setErrors({});
+                  }}
+                />
+                Incluir receta y graduaciones
+              </label>
+            )}
+            <FieldError id="prescription-error" message={errors.prescription} />
+            {editing && showPrescription && (
+              <label className={labelClassName}>
+                Fecha de receta <span className="text-red-700">*</span>
+                <input
+                  type="date"
+                  className={inputClassName}
+                  value={values.prescriptionDate}
+                  onChange={(event) => update('prescriptionDate', event.target.value)}
+                  aria-invalid={Boolean(errors.prescriptionDate)}
+                />
+                <FieldError id="prescriptionDate-error" message={errors.prescriptionDate} />
+              </label>
+            )}
+            {showPrescription && (
+              <label className={labelClassName}>
+                Profesional <span className="font-normal text-slate-600">(opcional)</span>
+                <input
+                  className={inputClassName}
+                  value={values.prescriberName}
+                  disabled={editing && !initialPrescription}
+                  maxLength={PRESCRIPTION_FIELD_LIMITS.prescriberName}
+                  onChange={(event) => update('prescriberName', event.target.value)}
+                  aria-invalid={Boolean(errors.prescriberName)}
+                />
+                <FieldError id="prescriberName-error" message={errors.prescriberName} />
+              </label>
+            )}
             <label className={labelClassName}>
               Número de ficha <span className="text-red-700">*</span>
               <input
@@ -565,183 +729,186 @@ export function IntegratedPrescriptionForm(
           </div>
         </section>
 
-        <fieldset className="min-w-0" aria-describedby="graduations-help">
-          <legend className="sr-only">Graduaciones</legend>
-          <SectionHeading
-            number={2}
-            title="Graduaciones"
-            description="Completá sólo los casilleros informados. Un campo vacío queda sin valor; cero se conserva como dato real."
-          />
-          <p id="graduations-help" className="sr-only">
-            Las tablas permiten desplazamiento horizontal interno en pantallas angostas.
-          </p>
-          <FieldError id="values-error" message={errors.values} />
-          {editing && !initialPrescription && (
-            <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-base font-semibold text-amber-950">
-              Esta ficha histórica no tiene una receta asociada. Sus datos comerciales pueden
-              editarse sin inventar ni vincular una graduación.
-            </div>
-          )}
-          <div className="mt-5 space-y-5">
-            {(['FAR', 'NEAR'] as const).map((distance) => (
-              <section
-                key={distance}
-                className="min-w-0 overflow-hidden rounded-2xl border-2 border-teal-200 bg-white"
-                aria-labelledby={`integrated-${distance.toLowerCase()}`}
-              >
-                <header className="border-b border-teal-200 bg-teal-50 px-5 py-4">
-                  <h3
-                    id={`integrated-${distance.toLowerCase()}`}
-                    className="text-lg font-black tracking-[0.12em] text-teal-950 uppercase"
+        {(editing || includePrescription) && (
+          <fieldset className="min-w-0" aria-describedby="graduations-help">
+            <legend className="sr-only">Graduaciones</legend>
+            <SectionHeading
+              number={2}
+              title="Graduaciones"
+              description="Completá sólo los casilleros informados. Un campo vacío queda sin valor; cero se conserva como dato real."
+            />
+            <p id="graduations-help" className="sr-only">
+              Las tablas permiten desplazamiento horizontal interno en pantallas angostas.
+            </p>
+            <FieldError id="values-error" message={errors.values} />
+            {editing && !initialPrescription && (
+              <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-base font-semibold text-amber-950">
+                Esta ficha histórica no tiene una receta asociada. Sus datos comerciales pueden
+                editarse sin inventar ni vincular una graduación.
+              </div>
+            )}
+            <div className="mt-5 space-y-5">
+              {(['FAR', 'NEAR'] as const).map((distance) => (
+                <section
+                  key={distance}
+                  className="min-w-0 overflow-hidden rounded-2xl border-2 border-teal-200 bg-white"
+                  aria-labelledby={`integrated-${distance.toLowerCase()}`}
+                >
+                  <header className="border-b border-teal-200 bg-teal-50 px-5 py-4">
+                    <h3
+                      id={`integrated-${distance.toLowerCase()}`}
+                      className="text-lg font-black tracking-[0.12em] text-teal-950 uppercase"
+                    >
+                      {distance === 'FAR' ? 'Lejos' : 'Cerca'}
+                    </h3>
+                  </header>
+                  <div
+                    className="max-w-full overflow-x-auto overscroll-x-contain"
+                    tabIndex={0}
+                    aria-label={`Tabla de graduación de ${distance === 'FAR' ? 'lejos' : 'cerca'}`}
                   >
-                    {distance === 'FAR' ? 'Lejos' : 'Cerca'}
-                  </h3>
-                </header>
-                <div
-                  className="max-w-full overflow-x-auto overscroll-x-contain"
-                  tabIndex={0}
-                  aria-label={`Tabla de graduación de ${distance === 'FAR' ? 'lejos' : 'cerca'}`}
-                >
-                  <table className="w-[860px] table-fixed border-collapse text-base xl:w-[940px]">
-                    <caption className="sr-only">
-                      Graduación de {distance === 'FAR' ? 'lejos' : 'cerca'} para OD y OI
-                    </caption>
-                    <colgroup>
-                      <col className="w-24" />
-                      {GRADUATION_COLUMNS.map(([, label]) => (
-                        <col key={label} className="w-[152px] xl:w-[168px]" />
-                      ))}
-                    </colgroup>
-                    <thead>
-                      <tr className="bg-slate-50 text-sm font-black tracking-wide text-slate-700 uppercase">
-                        <th className="sticky left-0 z-10 border-r border-teal-200 bg-teal-50 px-4 py-4 text-left">
-                          Ojo
-                        </th>
+                    <table className="w-[860px] table-fixed border-collapse text-base xl:w-[940px]">
+                      <caption className="sr-only">
+                        Graduación de {distance === 'FAR' ? 'lejos' : 'cerca'} para OD y OI
+                      </caption>
+                      <colgroup>
+                        <col className="w-24" />
                         {GRADUATION_COLUMNS.map(([, label]) => (
-                          <th key={label} className="px-3 py-4 text-left">
-                            {label}
-                          </th>
+                          <col key={label} className="w-[152px] xl:w-[168px]" />
                         ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-teal-100">
-                      {values.rows.map((row, index) =>
-                        row.distance !== distance ? null : (
-                          <tr key={`${distance}:${row.eye}`} className="group hover:bg-teal-50/40">
-                            <th
-                              className="sticky left-0 z-10 border-r border-teal-200 bg-white px-4 py-4 text-left group-hover:bg-teal-50"
-                              scope="row"
-                            >
-                              <span className="inline-flex min-h-10 min-w-12 items-center justify-center rounded-lg border border-teal-300 bg-teal-50 px-2 font-black text-teal-900">
-                                {row.eye}
-                              </span>
+                      </colgroup>
+                      <thead>
+                        <tr className="bg-slate-50 text-sm font-black tracking-wide text-slate-700 uppercase">
+                          <th className="sticky left-0 z-10 border-r border-teal-200 bg-teal-50 px-4 py-4 text-left">
+                            Ojo
+                          </th>
+                          {GRADUATION_COLUMNS.map(([, label]) => (
+                            <th key={label} className="px-3 py-4 text-left">
+                              {label}
                             </th>
-                            {GRADUATION_COLUMNS.map(([field, shortLabel]) => {
-                              const error = errors[`values.${index}.${field}`];
-                              const accessibleLabel = `${shortLabel} ${distance === 'FAR' ? 'lejos' : 'cerca'} ${row.eye}`;
-                              return (
-                                <td key={field} className="px-3 py-3 align-top">
-                                  <label
-                                    className="sr-only"
-                                    htmlFor={`integrated-value-${index}-${field}`}
-                                  >
-                                    {accessibleLabel}
-                                  </label>
-                                  <input
-                                    id={`integrated-value-${index}-${field}`}
-                                    inputMode={field === 'axis' ? 'numeric' : 'decimal'}
-                                    className={`${inputClassName} mt-0 min-w-28 px-3 text-lg tabular-nums`}
-                                    value={row[field]}
-                                    disabled={editing && !initialPrescription}
-                                    onChange={(event) =>
-                                      updateRow(index, field, event.target.value)
-                                    }
-                                    aria-label={accessibleLabel}
-                                    aria-invalid={Boolean(error)}
-                                  />
-                                  {error && (
-                                    <span
-                                      className="mt-1 block text-sm font-semibold text-red-700"
-                                      role="alert"
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-teal-100">
+                        {values.rows.map((row, index) =>
+                          row.distance !== distance ? null : (
+                            <tr
+                              key={`${distance}:${row.eye}`}
+                              className="group hover:bg-teal-50/40"
+                            >
+                              <th
+                                className="sticky left-0 z-10 border-r border-teal-200 bg-white px-4 py-4 text-left group-hover:bg-teal-50"
+                                scope="row"
+                              >
+                                <span className="inline-flex min-h-10 min-w-12 items-center justify-center rounded-lg border border-teal-300 bg-teal-50 px-2 font-black text-teal-900">
+                                  {row.eye}
+                                </span>
+                              </th>
+                              {GRADUATION_COLUMNS.map(([field, shortLabel]) => {
+                                const error = errors[`values.${index}.${field}`];
+                                const accessibleLabel = `${shortLabel} ${distance === 'FAR' ? 'lejos' : 'cerca'} ${row.eye}`;
+                                return (
+                                  <td key={field} className="px-3 py-3 align-top">
+                                    <label
+                                      className="sr-only"
+                                      htmlFor={`integrated-value-${index}-${field}`}
                                     >
-                                      {error}
-                                    </span>
-                                  )}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ),
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            ))}
-          </div>
-          {editing && initialPrescription && (
-            <div className="mt-6 space-y-5">
-              {props.relatedJobTotal > 1 && (
-                <SharedPrescriptionWarning
-                  jobs={props.relatedJobs}
-                  currentJobId={props.initialJob.id}
-                  total={props.relatedJobTotal}
-                  prescriptionId={initialPrescription.id}
-                />
-              )}
-              <label className={labelClassName}>
-                Motivo de la corrección óptica{' '}
-                <span className="font-normal text-slate-600">
-                  (obligatorio sólo si cambia la graduación)
-                </span>
-                <textarea
-                  rows={3}
-                  className={`${inputClassName} resize-y py-3`}
-                  value={values.correctionReason}
-                  maxLength={PRESCRIPTION_FIELD_LIMITS.reason}
-                  onChange={(event) => update('correctionReason', event.target.value)}
-                  aria-invalid={Boolean(errors.reason)}
-                />
-                <FieldError id="reason-error" message={errors.reason} />
-              </label>
-              {props.relatedJobTotal > 1 && (
-                <label className="flex min-h-12 items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-base font-semibold text-amber-950">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-5 w-5 shrink-0 accent-teal-700"
-                    checked={confirmSharedPrescription}
-                    onChange={(event) => {
-                      setConfirmSharedPrescription(event.target.checked);
-                      setErrors((current) => ({
-                        ...current,
-                        confirmSharedPrescription: undefined,
-                        form: undefined,
-                      }));
-                    }}
-                  />
-                  Confirmo que una corrección de graduación afectará a todas las fichas vinculadas a
-                  esta receta.
-                </label>
-              )}
-              <FieldError id="confirm-shared-error" message={errors.confirmSharedPrescription} />
-              {initialPrescription.notes && (
-                <div
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-4"
-                  aria-label="Nota histórica de receta"
-                >
-                  <p className="font-bold text-slate-800">Nota histórica de receta</p>
-                  <p className="mt-2 whitespace-pre-wrap leading-7 text-slate-700">
-                    {initialPrescription.notes}
-                  </p>
-                  <p className="mt-2 text-sm text-slate-600">
-                    Se conserva sin cambios; las observaciones actuales se registran al final de la
-                    ficha.
-                  </p>
-                </div>
-              )}
+                                      {accessibleLabel}
+                                    </label>
+                                    <input
+                                      id={`integrated-value-${index}-${field}`}
+                                      inputMode={field === 'axis' ? 'numeric' : 'decimal'}
+                                      className={`${inputClassName} mt-0 min-w-28 px-3 text-lg tabular-nums`}
+                                      value={row[field]}
+                                      disabled={editing && !initialPrescription}
+                                      onChange={(event) =>
+                                        updateRow(index, field, event.target.value)
+                                      }
+                                      aria-label={accessibleLabel}
+                                      aria-invalid={Boolean(error)}
+                                    />
+                                    {error && (
+                                      <span
+                                        className="mt-1 block text-sm font-semibold text-red-700"
+                                        role="alert"
+                                      >
+                                        {error}
+                                      </span>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ),
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              ))}
             </div>
-          )}
-        </fieldset>
+            {editing && initialPrescription && (
+              <div className="mt-6 space-y-5">
+                {props.relatedJobTotal > 1 && (
+                  <SharedPrescriptionWarning
+                    jobs={props.relatedJobs}
+                    currentJobId={props.initialJob.id}
+                    total={props.relatedJobTotal}
+                    prescriptionId={initialPrescription.id}
+                  />
+                )}
+                <label className={labelClassName}>
+                  Motivo de la corrección óptica{' '}
+                  <span className="font-normal text-slate-600">(opcional)</span>
+                  <textarea
+                    rows={3}
+                    className={`${inputClassName} resize-y py-3`}
+                    value={values.correctionReason}
+                    maxLength={PRESCRIPTION_FIELD_LIMITS.reason}
+                    onChange={(event) => update('correctionReason', event.target.value)}
+                    aria-invalid={Boolean(errors.reason)}
+                  />
+                  <FieldError id="reason-error" message={errors.reason} />
+                </label>
+                {props.relatedJobTotal > 1 && (
+                  <label className="flex min-h-12 items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-base font-semibold text-amber-950">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-5 w-5 shrink-0 accent-teal-700"
+                      checked={confirmSharedPrescription}
+                      onChange={(event) => {
+                        setConfirmSharedPrescription(event.target.checked);
+                        setErrors((current) => ({
+                          ...current,
+                          confirmSharedPrescription: undefined,
+                          form: undefined,
+                        }));
+                      }}
+                    />
+                    Confirmo que una corrección de graduación afectará a todas las fichas vinculadas
+                    a esta receta.
+                  </label>
+                )}
+                <FieldError id="confirm-shared-error" message={errors.confirmSharedPrescription} />
+                {initialPrescription.notes && (
+                  <div
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+                    aria-label="Nota histórica de receta"
+                  >
+                    <p className="font-bold text-slate-800">Nota histórica de receta</p>
+                    <p className="mt-2 whitespace-pre-wrap leading-7 text-slate-700">
+                      {initialPrescription.notes}
+                    </p>
+                    <p className="mt-2 text-sm text-slate-600">
+                      Se conserva sin cambios; las observaciones actuales se registran al final de
+                      la ficha.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </fieldset>
+        )}
 
         <section aria-labelledby="integrated-product" className="min-w-0">
           <div id="integrated-product">
@@ -960,7 +1127,7 @@ export function IntegratedPrescriptionForm(
           <p className="mt-1 text-base leading-6 text-slate-600">
             {editing
               ? 'Los cambios comerciales y ópticos se guardarán juntos o no se guardará ninguno.'
-              : 'La graduación y la información comercial se guardarán juntas en una única operación.'}
+              : 'El cliente, la receta y la ficha que correspondan se guardarán en una única operación.'}
           </p>
           <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:justify-end">
             <Button
@@ -975,7 +1142,11 @@ export function IntegratedPrescriptionForm(
             <Button
               type="submit"
               className="min-h-12 px-5 text-base"
-              disabled={submitting || clientLoadError}
+              disabled={
+                submitting ||
+                clientLoadError ||
+                (newClientMode && clientMatches.length > 0 && !confirmSeparateClient)
+              }
             >
               <Save size={19} aria-hidden="true" />
               {submitting ? 'Guardando…' : editing ? 'Guardar cambios' : 'Guardar ficha'}

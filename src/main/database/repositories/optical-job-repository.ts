@@ -27,6 +27,7 @@ interface OpticalJobRow {
   id: number;
   client_id: number;
   prescription_id: number | null;
+  work_date: string | null;
   job_number: string | null;
   product: string | null;
   lens: string | null;
@@ -43,6 +44,7 @@ interface OpticalJobRow {
 }
 
 interface OpticalJobSummaryRow extends OpticalJobRow {
+  effective_work_date: string | null;
   client_first_name: string;
   client_last_name: string;
 }
@@ -126,6 +128,7 @@ function mapSummary(row: OpticalJobSummaryRow): OpticalJobSummary {
     clientFirstName: row.client_first_name,
     clientLastName: row.client_last_name,
     prescriptionId: row.prescription_id,
+    effectiveWorkDate: row.effective_work_date,
     jobNumber: row.job_number,
     product: row.product,
     frameModel: row.frame_model,
@@ -137,6 +140,7 @@ function mapSummary(row: OpticalJobSummaryRow): OpticalJobSummary {
 function comparable(job: OpticalJob): string {
   return JSON.stringify({
     prescriptionId: job.prescriptionId,
+    workDate: job.workDate,
     jobNumber: job.jobNumber,
     product: job.product,
     lens: job.lens,
@@ -155,6 +159,7 @@ function comparable(job: OpticalJob): string {
 function comparableInput(input: UpdateOpticalJobInput, treatmentIds: readonly string[]): string {
   return JSON.stringify({
     prescriptionId: input.prescriptionId ?? null,
+    workDate: input.workDate ?? null,
     jobNumber: input.jobNumber ?? null,
     product: input.product ?? null,
     lens: input.lens ?? null,
@@ -206,9 +211,10 @@ export class OpticalJobRepository {
   public listByClient(clientId: number): OpticalJob[] {
     const rows = this.database
       .prepare(
-        `SELECT * FROM optical_jobs
-         WHERE client_id = ?
-         ORDER BY created_at DESC, id DESC`,
+        `SELECT j.* FROM optical_jobs j
+         LEFT JOIN prescriptions p ON p.id = j.prescription_id
+         WHERE j.client_id = ?
+         ORDER BY coalesce(j.work_date, p.prescription_date) DESC, j.id DESC`,
       )
       .all(clientId) as OpticalJobRow[];
     return rows.map((row) => this.mapOpticalJob(row));
@@ -257,6 +263,7 @@ export class OpticalJobRepository {
   ): { current: OpticalJob; normalized: UpdateOpticalJobInput } {
     const normalized = parseUpdateOpticalJobInput(input);
     const current = this.requireById(id);
+    if (normalized.workDate === undefined) normalized.workDate = current.workDate;
     this.assertPrescriptionBelongsToClient(normalized.prescriptionId ?? null, current.clientId);
     this.assertJobNumberAvailable(normalized.jobNumber ?? null, id);
     this.assertOpticalDataForProductChange(current, normalized, pendingOpticalData);
@@ -279,6 +286,7 @@ export class OpticalJobRepository {
       .prepare(
         `UPDATE optical_jobs SET
             prescription_id = @prescriptionId,
+            work_date = @workDate,
             job_number = @jobNumber,
             product = @product,
             lens = @lens,
@@ -301,11 +309,13 @@ export class OpticalJobRepository {
   private listSummaries(where: string, parameters: Record<string, unknown>): OpticalJobListPage {
     const rows = this.database
       .prepare(
-        `SELECT j.*, c.first_name AS client_first_name, c.last_name AS client_last_name
+        `SELECT j.*, c.first_name AS client_first_name, c.last_name AS client_last_name,
+                coalesce(j.work_date, p.prescription_date) AS effective_work_date
          FROM optical_jobs j
          JOIN clients c ON c.id = j.client_id
+         LEFT JOIN prescriptions p ON p.id = j.prescription_id
          WHERE ${where}
-         ORDER BY j.created_at DESC, j.id DESC
+         ORDER BY effective_work_date DESC, j.id DESC
          LIMIT @limit OFFSET @offset`,
       )
       .all(parameters) as OpticalJobSummaryRow[];
@@ -332,13 +342,13 @@ export class OpticalJobRepository {
       .prepare(
         `INSERT INTO optical_jobs (
           client_id, prescription_id, job_number, product, lens, brand, frame_condition,
-          frame_material, frame_model, product_color, supplier, color_type, observations
+          frame_material, frame_model, product_color, supplier, color_type, observations, work_date
         ) VALUES (
           @clientId, @prescriptionId, @jobNumber, @product, @lens, @brand, @frameCondition,
-          @frameMaterial, @frameModel, @productColor, @supplier, @colorType, @observations
+          @frameMaterial, @frameModel, @productColor, @supplier, @colorType, @observations, @workDate
         )`,
       )
-      .run(normalized);
+      .run({ ...normalized, workDate: normalized.workDate ?? null });
 
     const opticalJobId = insertedId(result);
     this.treatments.replaceForJob(opticalJobId, treatmentIds);
@@ -419,6 +429,7 @@ export class OpticalJobRepository {
       id: row.id,
       clientId: row.client_id,
       prescriptionId: row.prescription_id,
+      workDate: row.work_date,
       jobNumber: row.job_number,
       product: row.product,
       lens: row.lens,

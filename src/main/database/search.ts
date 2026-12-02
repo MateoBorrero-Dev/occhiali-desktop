@@ -14,4 +14,9 @@ export function escapedLike(value: string): string {
 
 export function registerSearchFunction(database: Database.Database): void {
   database.function('fold_text', { deterministic: true }, foldSearchText);
+  database.function('phone_digits', { deterministic: true }, phoneDigits);
+}
+
+export function phoneDigits(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\D/g, '') : '';
 }
